@@ -4,7 +4,7 @@ export const trainingFieldLabels={employeeKey:'Employé',date:'Date de formation
 export function trainingRequiredFields(data,status='completed'){
  const fields=['employeeKey'];
  if(status!=='completed')return fields;
- fields.push('date','trainer','reference','content','employeeSignature','employeeDate','trainerSignature','trainerDate');
+ fields.push('date','trainer','reference','employeeSignature','employeeDate','trainerSignature','trainerDate');
  if(data.formStyle!=='checklist'&&(Array.isArray(data.points)?data.points:[]).some(p=>p.result!=='unobserved'))fields.push('observationDate','supervisor');
  if(data.formStyle!=='checklist'&&(Array.isArray(data.points)?data.points:[]).some(p=>p.result==='review'))fields.push('immediate','owner','dueDate');
  return fields;

@@ -11,7 +11,7 @@ test('un brouillon incomplet accepte les textes, les dates prévues et les signa
 test('la finalisation présente toutes les omissions et les obligations conditionnelles',()=>{
  const data={...draft(),points:[{result:'review'}]};
  const fields=trainingFormIssues(data,'completed').map(x=>x.field);
- for(const key of ['date','trainer','content','reference','employeeSignature','trainerSignature','employeeDate','trainerDate','supervisor','observationDate','immediate','owner','dueDate'])assert.ok(fields.includes(key),key);
+ for(const key of ['date','trainer','reference','employeeSignature','trainerSignature','employeeDate','trainerDate','supervisor','observationDate','immediate','owner','dueDate'])assert.ok(fields.includes(key),key);
  assert.ok(!trainingRequiredFields(draft()).includes('supervisor'));
 });
 test('les dates et les textes trop longs désignent précisément le champ à corriger',()=>{
@@ -21,4 +21,10 @@ test('les dates et les textes trop longs désignent précisément le champ à co
  assert.ok(errors.some(e=>e.field==='trainerDate'&&e.message.includes('futur')));
  assert.ok(errors.some(e=>e.field==='observationDate'&&e.message.includes('valide')));
  assert.ok(errors.some(e=>e.field==='note'&&e.message.includes('3000')));
+});
+
+test('une formation avec points cochés et signatures se termine sans description',()=>{
+ const data={...draft(),formStyle:'checklist',date:'2026-11-28',trainer:'Formateur',reference:'Fiche appareil',content:'',employeeDate:'2026-11-28',trainerDate:'2026-11-28',signatures:{employee:[[[1,1],[2,2]]],trainer:[[[1,1],[2,2]]]},points:[{result:'ok'}]};
+ assert.deepEqual(trainingFormIssues(data,'completed','2026-11-28'),[]);
+ assert.ok(!trainingRequiredFields(data).includes('content'));
 });
