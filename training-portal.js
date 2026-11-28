@@ -24,7 +24,7 @@ const today=()=>localDay(new Date());
 const tokenFor=(a,secret)=>a.id+'.'+createHmac('sha256',secret).update('sst-training/'+a.id+'/'+a.generation).digest('base64url');
 export function assignmentForm(entries,a){return effective(entries).filter(e=>e.kind==='training_form'&&e.equipment_id===a.equipment_id&&e.data.employeeKeys.includes(a.employee_key)&&e.data.tasks.includes(a.task)).at(-1)||null;}
 
-export async function installTrainingPortal(app,pool,{identity,service,secret=process.env.SESSION_SECRET,send,site=process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL}){
+export async function installTrainingPortal(app,pool,{identity,service,readDossierEmails=async()=>[],secret=process.env.SESSION_SECRET,send,site=process.env.PUBLIC_BASE_URL||process.env.RENDER_EXTERNAL_URL}){
  const {origin,route,directory}=service;
  if(needsSchema(pool))await pool.query(trainingPortalSchemaSQL);
  const auth=async(req,res,next)=>{try{const who=await identity(req);if(!who)return res.status(401).json({error:'Connectez-vous avec votre compte de gestion.'});req.trainingActor=who;res.set('Cache-Control','no-store');next();}catch{res.status(503).json({error:'Accès temporairement indisponible.'});}};
@@ -35,13 +35,18 @@ export async function installTrainingPortal(app,pool,{identity,service,secret=pr
  async function available(db=pool){return (await db.query("SELECT * FROM sst_records WHERE kind='equipment' AND archived_at IS NULL ORDER BY title")).rows;}
  async function currentPeople(){
   const dir=await directory();
-  const people=(await pool.query(`SELECT 'store:'||id::text AS key,onboarding_new,email FROM schedule_store_people
+  const people=(await pool.query(`SELECT 'store:'||p.id::text AS key,p.onboarding_new,COALESCE(NULLIF(c.email,''),p.email) AS email FROM schedule_store_people p LEFT JOIN schedule_employee_contacts c ON c.employee_id=p.service_employee_id
    UNION ALL SELECT 'service:'||e.id::text,e.onboarding_new,COALESCE(c.email,'') FROM schedule_employees e LEFT JOIN schedule_employee_contacts c ON c.employee_id=e.id`)).rows;
-  return {...dir,employees:dir.employees.map(e=>({...e,...people.find(p=>p.key===e.key)}))};
+  const dossier=new Map((await readDossierEmails(dir.employees.map(e=>e.key))).map(r=>[r.employee_key,normalizeEmail(r.employee_email)]));
+  return {...dir,employees:dir.employees.map(e=>{const p=people.find(p=>p.key===e.key);return {...e,...p,email:dossier.get(e.key)||normalizeEmail(p?.email)};})};
  }
  // Reconciliation also runs without a browser open. A unique constraint makes retries safe.
  async function sync(){
   const dir=await currentPeople(),equipment=await available(),rules=(await pool.query('SELECT * FROM sst_training_rules WHERE active')).rows;
+  for(const a of (await readAssignments()).filter(a=>!a.employee_email&&a.active)){
+   const p=dir.employees.find(p=>p.key===a.employee_key&&p.active&&p.departments.includes(Number(a.department_id)));
+   if(p?.email)await pool.query(`UPDATE sst_training_assignments SET employee_email=$2,generation=generation+1,token_until=NULL,mail_sequence=0,next_mail_at=now(),mail_error='' WHERE id=$1 AND employee_email=''`,[a.id,p.email]);
+  }
   for(const r of rules){if(!equipment.some(e=>e.id===r.equipment_id))continue;
    for(const p of dir.employees.filter(p=>p.active&&p.onboarding_new&&p.departments.includes(Number(r.department_id)))){
     await pool.query(`INSERT INTO sst_training_assignments(id,rule_id,employee_key,due,employee_email)

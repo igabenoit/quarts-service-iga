@@ -6,7 +6,7 @@ import {emptyTrainingForm} from '../public/training-form-schema.js';
 import {localDay} from '../public/equipment-training-model.js';
 
 test('portail : attribution unique, accès par département, invitation, signature et fin des rappels',async()=>{
- const f=await liveAppFixture();try{
+ const f=await liveAppFixture({employeeVault:true});try{
   const admin=(await f.call('POST','/api/login',{body:{code:'audit-admin-test'}})).cookie;
   const headers={Origin:f.base,'X-SST-Request':'1'},base='/api/sst/training-portal';
   const call=(method,path,body,cookie=admin)=>f.call(method,base+path,{cookie,headers,body});
@@ -21,10 +21,15 @@ test('portail : attribution unique, accès par département, invitation, signatu
   const eq=await f.call('POST','/api/sst/records',{cookie:admin,headers,body:{kind:'equipment',title:'Équipement FICTIF portail',status:'open',departmentId:dept.id,fields:{model:'Fictif 1'}}});assert.equal(eq.status,200);const equipmentId=eq.body.id;
   const upload=await fetch(f.base+'/api/sst/documents?recordId='+equipmentId,{method:'POST',headers:{cookie:admin,...headers,'Content-Type':'application/octet-stream','X-Filename':'Fiche-fictive.pdf'},body:Buffer.from('%PDF-1.4\nTest seulement\n%%EOF')});assert.equal(upload.status,201);const documentId=(await upload.json()).id,day=localDay(new Date());
   const guide=await f.call('POST','/api/sst/equipment-training/entries',{cookie:admin,headers,body:{id:randomUUID(),equipmentId,kind:'guide',data:{tasks:['Utilisation'],employeeKeys:[],enteredBy:'Test',documentId,model:'Fictif 1',title:'Fiche fictive',version:'1',date:day,criteria:[{task:'Utilisation',text:'Point fictif',reference:'p.1'}]}}});assert.equal(guide.status,201,JSON.stringify(guide.body));
+  await f.query('INSERT INTO onboarding_cases(employee_key,employee_email) VALUES($1,$2)',[worker.key,'887801@example.invalid'],{vault:true});
+  await f.query("UPDATE schedule_store_people SET email='' WHERE id=$1",[Number(worker.key.split(':')[1])]);
   const rule={equipmentId,departmentId:dept.id,task:'Utilisation',dueDays:7,reminderDays:3,managerEmail:'manager@example.invalid',active:true};
   assert.equal((await call('POST','/rules',rule,m)).status,403);
   assert.equal((await call('POST','/rules',rule)).status,200);
   state=(await call('GET','')).body;assert.equal(state.assignments.length,1);const a=state.assignments[0];assert.equal(a.employee_key,worker.key);assert.equal(a.status,'assigned');
+  assert.equal(a.employee_email,'887801@example.invalid','uses the employee dossier email');
+  await f.query("UPDATE sst_training_assignments SET employee_email='',mail_error='old failure' WHERE id=$1",[a.id]);
+  const repaired=(await call('GET','')).body.assignments;assert.equal(repaired.length,1);assert.equal(repaired[0].employee_email,'887801@example.invalid','backfills existing missing contacts');assert.equal(repaired[0].mail_error,'');
   assert.equal((await call('GET','')).body.assignments.length,1,'idempotent reconciliation');
   assert.equal((await call('GET','',undefined,o)).body.assignments.length,0);
   assert.equal((await call('GET','/assignments/'+a.id,undefined,o)).status,404);

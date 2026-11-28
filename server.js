@@ -561,7 +561,7 @@ const sstService=await installSST(app,pool,{identity:req=>managerAccess.identity
 installSSTIntake(app,pool,sstService);
 await installInspectionGrid(app,pool,sstService);
 await installEquipmentTraining(app,pool,sstService);
-export const trainingPortal=await installTrainingPortal(app,pool,{identity:req=>managerAccess.identity(req),service:sstService});
+export const trainingPortal=await installTrainingPortal(app,pool,{identity:req=>managerAccess.identity(req),service:sstService,readDossierEmails:async keys=>employeeVault?.pool?(await employeeVault.pool.query('SELECT employee_key,employee_email FROM onboarding_cases WHERE employee_key=ANY($1::text[])',[keys])).rows:[]});
 await installPreventionProgram(app,pool,sstService);
 let employeeVault;
 let onboardingReminders;
