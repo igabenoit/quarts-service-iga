@@ -22,7 +22,7 @@ export function clear(){clearForm();root=null;state=null;dirty=false;report=null
 window.addEventListener('beforeunload',e=>{if(dirty){e.preventDefault();e.returnValue='';}});
 export async function mount(element){root=element;if(!document.getElementById('equipmentTrainingCSS')){const l=document.createElement('link');l.id='equipmentTrainingCSS';l.rel='stylesheet';l.href='/equipment-training.css';document.head.append(l);}root.className='et';root.innerHTML='<p>Chargement du registre…</p>';try{state=await api();if(!root?.isConnected)return;if(!state.equipment.some(e=>e.id===selection.equipment))selection.equipment=state.equipment.find(e=>!e.archived_at&&/tranch/i.test(e.title))?.id||state.equipment.find(e=>!e.archived_at)?.id||'';draw();}catch(e){if(root)root.textContent=e.message;}}
 function banner(message,error=false){const x=root?.querySelector('#etMessage');if(x){x.textContent=message;x.className=error?'error':'et-message';}}
-function currentGuide(){return procedures().find(p=>p.kind==='guide');}
+function currentGuide(){return procedures()[0];}
 function fileList(eq){
  const files=state.documents.filter(d=>d.record_id===eq.id&&!d.archived_at);
  if(!files.length)return '';

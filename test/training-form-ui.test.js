@@ -114,3 +114,12 @@ test('une machine : plusieurs volets, un point commun coché une fois et une seu
  assert.ok(f.run("model.points.every(p=>p.result==='ok')"));await f.run("save('draft')");
  assert.equal(f.run('prior.data.tasks.length'),3);f.run('openTrainingForm({...options,prior})');assert.match(f.run('paper(false)'),/Utilisation · Nettoyage · Produit déplacé ou coincé/);
 });
+
+test('une procédure appareil fournit le document, les points et les volets sans ressaisie',async()=>{
+ const f=fixture(),procedure={id:'knives-procedure',kind:'procedure',data:{tasks:['Utilisation','Nettoyage'],documentId:'knives-pdf',title:'Couteaux — fiche appareil',version:'Juillet 2023',criteria:[{id:'1',task:'Utilisation',text:'Point existant',reference:'p. 1'},{id:'2',task:'Nettoyage',text:'Nettoyer',reference:'p. 1'}]}};
+ const prior={id:'draft',data:{...emptyTrainingForm(),formStyle:'checklist',tasks:['Utilisation'],employeeKeys:['test'],procedureId:procedure.id,points:[{...procedure.data.criteria[0],result:'ok',note:''}]}};
+ Object.assign(f.sandbox.options,{prior,guide:procedure,guides:[procedure],procedures:[procedure]});f.run('openTrainingForm(options)');
+ assert.equal(f.run('model.reference'),procedure.data.title);assert.equal(f.run('model.guideRevision'),undefined);assert.equal(f.run('model.points[0].result'),'ok');assert.equal(f.run('model.points[1].result'),'unobserved');assert.equal(f.run('dirty'),true);
+ assert.match(f.run('paper(false)'),/knives-pdf/);assert.match(f.run('paper(false)'),/Couteaux — fiche appareil/);
+ await f.run("save('draft')");assert.equal(f.run('prior.data.procedureId'),procedure.id);assert.equal(f.run('prior.data.tasks.length'),2);
+});
