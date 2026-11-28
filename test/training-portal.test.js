@@ -48,7 +48,7 @@ test('portail : attribution unique, accès par département, invitation, signatu
   const employee=(method,path,body,t=token)=>f.call(method,'/api/training-invitation'+path,{headers:{...headers,'X-Training-Token':t},body});
   assert.equal((await employee('GET','')).status,200);assert.equal((await employee('GET','',undefined,token+'x')).status,401);
   assert.equal((await employee('POST','/sign',{version:randomUUID(),signature:[[[1,1],[2,2]]]})).status,409);
-  const data={...emptyTrainingForm(),employeeKeys:[worker.key],tasks:['Utilisation'],enteredBy:'Test',date:day,trainer:'Formateur fictif',trainerDate:day,content:'Contenu fictif',reference:'Fiche fictive',signatures:{employee:[],trainer:[[[10,10],[200,200]]]}};
+  const data={...emptyTrainingForm(),formStyle:'checklist',guideRevision:guide.body.entry.id,procedureId:guide.body.entry.id,points:[{id:'1',result:'ok'}],employeeKeys:[worker.key],tasks:['Utilisation'],enteredBy:'Test',date:day,trainer:'Formateur fictif',trainerDate:day,content:'Contenu fictif',reference:'Fiche fictive',signatures:{employee:[],trainer:[[[10,10],[200,200]]]}};
   const form={id:randomUUID(),equipmentId,kind:'training_form',data};
   assert.equal((await call('POST','/assignments/'+a.id+'/form',{...form,data:{...data,employeeKeys:[outsider.key]}},m)).status,400);
   const saved=await call('POST','/assignments/'+a.id+'/form',form,m);assert.equal(saved.status,201,JSON.stringify(saved.body));

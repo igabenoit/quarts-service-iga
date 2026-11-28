@@ -91,3 +91,16 @@ test('échec réseau : la saisie reste ouverte; une nouvelle tentative identique
  await f.run("save('draft')");assert.equal(calls[0].id,calls[1].id);
  f.run("model.content='Texte corrigé';dirty=true");await f.run("save('draft')");assert.notEqual(calls[1].id,calls[2].id);
 });
+
+test('fiche simple : cases décochées, saisie rapide, reprise et impression fidèles',async()=>{
+ const f=fixture();const guide={id:'simple-guide',data:{documentId:'pdf',title:'Fiche appareil',version:'1',criteria:[{id:'1',task:'Utilisation',text:'Point à transmettre',reference:'p. 1'}]}};
+ Object.assign(f.sandbox.options,{guide,guides:[guide],procedures:[guide]});f.run('openTrainingForm(options)');
+ assert.match(f.dialog.innerHTML,/type="checkbox" data-tf-point="0"/);
+ assert.doesNotMatch(f.dialog.innerHTML,/select data-tf-point|Note sur ce point|Mesures et suivi|Date réelle d’observation|Nom du superviseur/);
+ assert.equal(f.run('model.points[0].result'),'unobserved');
+ f.dialog.oninput({target:{dataset:{tfPoint:'0'},type:'checkbox',checked:true,value:'on',hasAttribute:k=>k==='data-tf-point'}});
+ assert.equal(f.run('model.points[0].result'),'ok');
+ await f.run("save('draft')");f.run('openTrainingForm({...options,prior})');
+ assert.match(f.run('paper(false)'),/☑/);assert.equal(f.run('model.formStyle'),'checklist');
+ assert.ok(!trainingRequiredFields(f.run('model')).includes('supervisor'));
+});
