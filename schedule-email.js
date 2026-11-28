@@ -1,6 +1,7 @@
 import {scheduleEmailHtml} from './schedule-email-template.js';
 import {campusEmployeeEmail} from './campus-training.js';
 import {tuacSender} from './tuac-reminders.js';
+import {normalizeEmail} from './employee-contacts.js';
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
 export async function scheduleAccess(sourcePool,e){
  const code=!e.issue&&/^\d{6}$/.test(e.matricule||'')?e.matricule:'';
@@ -31,6 +32,19 @@ export function installScheduleEmail(app,{pool,sourcePool,auth,origin,wrap,trans
   const {e}=await employee(req),access=await scheduleAccess(sourcePool,e);
   const history=(await pool.query("SELECT id,status,created_at,sent_at,provider_id,payload->'to' AS recipients,payload->>'subject' AS subject FROM training_mail WHERE dedupe LIKE $1 ORDER BY created_at DESC LIMIT 10",['schedule:'+e.key+':%'])).rows;
   res.set('Cache-Control','no-store').json({email:await campusEmployeeEmail(pool,sourcePool,e),employeeName:e.name,emailReady:!!process.env.RESEND_API_KEY,html:scheduleEmailPayload('',false,access).html,access,history});
+ }));
+ app.post(base+'/recipient',auth,origin,wrap(async(req,res)=>{
+  const {e}=await employee(req),b=req.body||{},email=normalizeEmail(b.email);
+  if(!email)fail('Entrez une adresse courriel valide.');
+  await transaction(async db=>{
+   await db.query('INSERT INTO onboarding_cases(employee_key) VALUES($1) ON CONFLICT DO NOTHING',[e.key]);
+   await db.query('SELECT employee_key FROM onboarding_cases WHERE employee_key=$1 FOR UPDATE',[e.key]);
+   const previous=await campusEmployeeEmail(db,sourcePool,e);
+   if(b.expectedEmail!==previous)fail('Le courriel du dossier a changé. Actualisez le destinataire avant de réessayer.',409);
+   await db.query('UPDATE onboarding_cases SET employee_email=$2 WHERE employee_key=$1',[e.key,email]);
+   await db.query('INSERT INTO employee_file_events(action,actor,data) VALUES($1,$2,$3)',['schedule.recipient.updated',JSON.stringify(req.ef.audit),JSON.stringify({employeeKey:e.key,email})]);
+  });
+  res.set('Cache-Control','no-store').json({email});
  }));
  for(const isTest of [false,true])app.post(base+(isTest?'/test':'/send'),auth,origin,wrap(async(req,res)=>{
   const {e,dep}=await employee(req),b=req.body||{};

@@ -34,7 +34,22 @@ test('schedule email: fixed test recipient, dossier recipient, authorization, re
   let calls=0;await sendTrainingMail(db,sourcePool,{fetchImpl:async()=>{calls++;return {ok:true,json:async()=>({id:'fake-'+calls})};}});
   assert.equal(calls,2);assert.equal((await (await call()).json()).history[0].status,'sent');
   await sendTrainingMail(db,sourcePool,{fetchImpl:()=>{throw Error('Must not resend');}});
+  const recipient={email:'  New.Employee@Example.invalid  ',expectedEmail:''};
+  assert.equal((await call('/recipient',recipient,'manager','store:2')).status,403);
+  assert.equal((await call('/recipient',recipient,'admin','store:2','')).status,403);
+  assert.equal((await call('/recipient',{...recipient,email:'invalid'},'admin','store:2')).status,400);
+  assert.equal((await call('/recipient',recipient,'admin','absent')).status,404);
+  const saved=await call('/recipient',recipient,'admin','store:2');assert.equal(saved.status,200);
+  assert.equal((await saved.json()).email,'new.employee@example.invalid');
+  assert.equal((await (await call('',undefined,'admin','store:2')).json()).email,'new.employee@example.invalid');
+  assert.equal((await db.query('SELECT * FROM training_mail')).rows.length,2,'saving the recipient never sends mail');
+  assert.equal((await call('/recipient',recipient,'admin','store:2')).status,409,'stale edits cannot overwrite a saved address');
+  assert.equal((await call('/recipient',{email:'corrected@example.invalid',expectedEmail:'new.employee@example.invalid'},'admin','store:2')).status,200);
+  assert.equal((await call('/send',{requestId:randomUUID(),email:'new.employee@example.invalid',code:'001234'},'admin','store:2')).status,409);
+  assert.equal((await call('/send',{requestId:randomUUID(),email:'corrected@example.invalid',code:'001234'},'admin','store:2')).status,200);
+  assert.deepEqual((await db.query("SELECT payload->'to' AS recipients FROM training_mail WHERE dedupe LIKE 'schedule:store:2:employee:%'")).rows[0].recipients,['corrected@example.invalid']);
   e.active=false;assert.equal((await call('/test',{requestId:randomUUID()})).status,404);
+  assert.equal((await call('/recipient',recipient)).status,404);
   assert.match(scheduleEmailPayload('a@example.invalid').text,/clé d’accès/);
  }finally{if(previous===undefined)delete process.env.RESEND_API_KEY;else process.env.RESEND_API_KEY=previous;await new Promise(r=>server.close(r));await db.close();}
 });
