@@ -27,13 +27,13 @@ test('une date de formation future se conserve à la réouverture et sur la fich
 });
 test('une nouvelle fiche utilise la révision publiée et laisse chaque point non observé',()=>{
  const f=fixture();
- const guide={id:'v2',kind:'guide',data:{documentId:'pdf-v2',title:'Fiche corrigée fictive',version:'Révision 2',criteria:[
+ const guide={id:'v2',kind:'guide',data:{tasks:['Utilisation','Nettoyage'],documentId:'pdf-v2',title:'Fiche corrigée fictive',version:'Révision 2',criteria:[
   {id:'1',task:'Utilisation',text:'Contrôle fictif à vérifier',reference:'p. 2'},
   {id:'2',task:'Nettoyage',text:'Autre tâche',reference:'p. 1'}]}};
  Object.assign(f.sandbox.options,{guide,guides:[guide],procedures:[guide]});
  f.run('openTrainingForm(options)');
  assert.equal(f.run('model.guideRevision'),'v2');
- assert.equal(f.run('model.points.length'),1);
+ assert.equal(f.run('model.points.length'),2);
  assert.equal(f.run('model.points[0].result'),'unobserved');
  assert.match(f.run('paper(false)'),/Fiche corrigée fictive/);
  assert.match(f.run('paper(false)'),/pdf-v2/);
@@ -93,7 +93,7 @@ test('échec réseau : la saisie reste ouverte; une nouvelle tentative identique
 });
 
 test('fiche simple : cases décochées, saisie rapide, reprise et impression fidèles',async()=>{
- const f=fixture();const guide={id:'simple-guide',data:{documentId:'pdf',title:'Fiche appareil',version:'1',criteria:[{id:'1',task:'Utilisation',text:'Point à transmettre',reference:'p. 1'}]}};
+ const f=fixture();const guide={id:'simple-guide',data:{tasks:['Utilisation'],documentId:'pdf',title:'Fiche appareil',version:'1',criteria:[{id:'1',task:'Utilisation',text:'Point à transmettre',reference:'p. 1'}]}};
  Object.assign(f.sandbox.options,{guide,guides:[guide],procedures:[guide]});f.run('openTrainingForm(options)');
  assert.match(f.dialog.innerHTML,/type="checkbox" data-tf-point="0"/);
  assert.doesNotMatch(f.dialog.innerHTML,/select data-tf-point|Note sur ce point|Mesures et suivi|Date réelle d’observation|Nom du superviseur/);
@@ -103,4 +103,14 @@ test('fiche simple : cases décochées, saisie rapide, reprise et impression fid
  await f.run("save('draft')");f.run('openTrainingForm({...options,prior})');
  assert.match(f.run('paper(false)'),/☑/);assert.equal(f.run('model.formStyle'),'checklist');
  assert.ok(!trainingRequiredFields(f.run('model')).includes('supervisor'));
+});
+
+test('une machine : plusieurs volets, un point commun coché une fois et une seule paire de signatures',async()=>{
+ const f=fixture();const guide={id:'multi',data:{tasks:['Utilisation','Nettoyage','Produit déplacé ou coincé'],documentId:'pdf',title:'Guide complet',version:'1',criteria:[{id:'1',task:'Utilisation',text:'Arrêter la machine',reference:'p. 1'},{id:'2',task:'Nettoyage',text:'Arrêter la machine',reference:'p. 2'},{id:'3',task:'Produit déplacé ou coincé',text:'Arrêter la machine',reference:'p. 3'}]}};
+ Object.assign(f.sandbox.options,{guide,guides:[guide],procedures:[guide]});f.run('openTrainingForm(options)');
+ assert.equal((f.dialog.innerHTML.match(/Arrêter la machine/g)||[]).length,1);
+ assert.equal((f.dialog.innerHTML.match(/<canvas/g)||[]).length,2);
+ f.dialog.oninput({target:{dataset:{tfPoint:'0',tfPoints:'0,1,2'},type:'checkbox',checked:true,value:'on',hasAttribute:k=>k==='data-tf-point'}});
+ assert.ok(f.run("model.points.every(p=>p.result==='ok')"));await f.run("save('draft')");
+ assert.equal(f.run('prior.data.tasks.length'),3);f.run('openTrainingForm({...options,prior})');assert.match(f.run('paper(false)'),/Utilisation · Nettoyage · Produit déplacé ou coincé/);
 });

@@ -20,7 +20,7 @@ test('portail : attribution unique, accès par département, invitation, signatu
   const m=await login(manager,dept,'portal.manager'),o=await login(outsider,other,'portal.other');
   const eq=await f.call('POST','/api/sst/records',{cookie:admin,headers,body:{kind:'equipment',title:'Équipement FICTIF portail',status:'open',departmentId:dept.id,fields:{model:'Fictif 1'}}});assert.equal(eq.status,200);const equipmentId=eq.body.id;
   const upload=await fetch(f.base+'/api/sst/documents?recordId='+equipmentId,{method:'POST',headers:{cookie:admin,...headers,'Content-Type':'application/octet-stream','X-Filename':'Fiche-fictive.pdf'},body:Buffer.from('%PDF-1.4\nTest seulement\n%%EOF')});assert.equal(upload.status,201);const documentId=(await upload.json()).id,day=localDay(new Date());
-  const guide=await f.call('POST','/api/sst/equipment-training/entries',{cookie:admin,headers,body:{id:randomUUID(),equipmentId,kind:'guide',data:{tasks:['Utilisation'],employeeKeys:[],enteredBy:'Test',documentId,model:'Fictif 1',title:'Fiche fictive',version:'1',date:day,criteria:[{task:'Utilisation',text:'Point fictif',reference:'p.1'}]}}});assert.equal(guide.status,201,JSON.stringify(guide.body));
+  const guide=await f.call('POST','/api/sst/equipment-training/entries',{cookie:admin,headers,body:{id:randomUUID(),equipmentId,kind:'guide',data:{tasks:['Utilisation','Nettoyage','Produit déplacé ou coincé'],employeeKeys:[],enteredBy:'Test',documentId,model:'Fictif 1',title:'Fiche fictive',version:'1',date:day,criteria:['Utilisation','Nettoyage','Produit déplacé ou coincé'].map(task=>({task,text:'Point fictif',reference:'p.1'}))}}});assert.equal(guide.status,201,JSON.stringify(guide.body));
   await f.query('INSERT INTO onboarding_cases(employee_key,employee_email) VALUES($1,$2)',[worker.key,'887801@example.invalid'],{vault:true});
   await f.query("UPDATE schedule_store_people SET email='' WHERE id=$1",[Number(worker.key.split(':')[1])]);
   const rule={equipmentId,departmentId:dept.id,task:'Utilisation',dueDays:7,reminderDays:3,managerEmail:'manager@example.invalid',active:true};
@@ -48,13 +48,14 @@ test('portail : attribution unique, accès par département, invitation, signatu
   const employee=(method,path,body,t=token)=>f.call(method,'/api/training-invitation'+path,{headers:{...headers,'X-Training-Token':t},body});
   assert.equal((await employee('GET','')).status,200);assert.equal((await employee('GET','',undefined,token+'x')).status,401);
   assert.equal((await employee('POST','/sign',{version:randomUUID(),signature:[[[1,1],[2,2]]]})).status,409);
-  const data={...emptyTrainingForm(),formStyle:'checklist',guideRevision:guide.body.entry.id,procedureId:guide.body.entry.id,points:[{id:'1',result:'ok'}],employeeKeys:[worker.key],tasks:['Utilisation'],enteredBy:'Test',date:day,trainer:'Formateur fictif',trainerDate:day,content:'Contenu fictif',reference:'Fiche fictive',signatures:{employee:[],trainer:[[[10,10],[200,200]]]}};
+  const data={...emptyTrainingForm(),formStyle:'checklist',guideRevision:guide.body.entry.id,procedureId:guide.body.entry.id,points:['1','2','3'].map(id=>({id,result:'ok'})),employeeKeys:[worker.key],tasks:['Utilisation','Nettoyage','Produit déplacé ou coincé'],enteredBy:'Test',date:day,trainer:'Formateur fictif',trainerDate:day,content:'Contenu fictif',reference:'Fiche fictive',signatures:{employee:[],trainer:[[[10,10],[200,200]]]}};
+  for(const task of ['Nettoyage','Produit déplacé ou coincé'])assert.equal((await call('POST','/rules',{...rule,task})).status,200);
   const form={id:randomUUID(),equipmentId,kind:'training_form',data};
   assert.equal((await call('POST','/assignments/'+a.id+'/form',{...form,data:{...data,employeeKeys:[outsider.key]}},m)).status,400);
   const saved=await call('POST','/assignments/'+a.id+'/form',form,m);assert.equal(saved.status,201,JSON.stringify(saved.body));
   assert.equal((await call('POST','/assignments/'+a.id+'/form',form,m)).status,200,'retry reuses saved version');
   const signed=await employee('POST','/sign',{version:saved.body.entry.id,signature:[[[20,20],[250,250]]]});assert.equal(signed.status,200,JSON.stringify(signed.body));
-  state=(await call('GET','')).body;assert.equal(state.assignments[0].status,'completed');
+  state=(await call('GET','')).body;assert.equal(state.assignments.length,3);assert.ok(state.assignments.every(a=>a.status==='completed'),'une signature finalise les trois volets de la même fiche');assert.equal(new Set(state.assignments.map(a=>a.formId)).size,1);
   await f.query("UPDATE sst_training_assignments SET due=current_date-1,next_mail_at=now()-interval '1 minute'");assert.equal((await mail()).length,0,'completed forms stop reminders');
   assert.equal((await employee('POST','/sign',{version:saved.body.entry.id,signature:[[[20,20],[250,250]]]})).status,409);
   await call('POST','/assignments/'+a.id+'/contact',{email:'replacement@example.invalid'},m);assert.equal((await employee('GET','')).status,401,'renewing contact revokes old link');

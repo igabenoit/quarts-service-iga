@@ -112,7 +112,7 @@ export async function installTrainingPortal(app,pool,{identity,service,readDossi
  app.post(base+'/assignments/:id/form',auth,origin,route(async(req,res)=>{
   const {a,dir}=await getAssignment(req.params.id,req.trainingActor),b=req.body;
   const db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(835107)');const c=await context(a,dir,db);
-   if(!uuid(b.id)||b.equipmentId!==a.equipment_id||b.kind!=='training_form'||!isDeepStrictEqual(b.data?.employeeKeys,[a.employee_key])||!isDeepStrictEqual(b.data?.tasks,[a.task]))fail('Le formulaire doit correspondre à cette affectation.');
+   if(!uuid(b.id)||b.equipmentId!==a.equipment_id||b.kind!=='training_form'||!isDeepStrictEqual(b.data?.employeeKeys,[a.employee_key])||!(Array.isArray(b.data?.tasks)&&b.data.tasks.includes(a.task)&&(b.data.formStyle==='checklist'||b.data.tasks.length===1)))fail('Le formulaire doit correspondre à cette affectation.');
    const v=validateTrainingEntry(b,c),duplicate=c.entries.find(e=>e.id===b.id);
    if(duplicate){if(!isDeepStrictEqual(duplicate.data,v.data)||duplicate.equipment_id!==a.equipment_id)fail('Identifiant déjà utilisé.',409);await db.query('COMMIT');return res.json({entry:duplicate});}
    const prior=assignmentForm(c.entries,a);
