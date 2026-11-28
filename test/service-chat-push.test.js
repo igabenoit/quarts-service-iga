@@ -24,6 +24,8 @@ test('the new domain worker delivers legacy chat jobs with the original key exac
     await f.pool.query('INSERT INTO schedule_service_push_subscriptions(id,owner_key,credential_hash,endpoint_hash,subscription) VALUES($1,$2,$3,$4,$5)',[deviceId,'admin',await legacy.credential('admin'),'test-legacy',JSON.stringify(device)]);
     const message=(await f.pool.query("INSERT INTO schedule_service_messages(author_key,author_name,request_id,body) VALUES('employee:123','Fictive', $1,'Notification migration test') RETURNING id,author_key AS \"authorKey\"",[crypto.randomUUID()])).rows[0];
     await current.enqueue(f.pool,message);
+    const currentTables=pushTables('https://quartservice.igabenoit.com');
+    await f.pool.query(`UPDATE ${currentTables.config} SET private_key_encrypted='unused-invalid-key'`);
     assert.equal((await f.pool.query('SELECT attempts FROM schedule_service_push_jobs')).rows[0].attempts,0);
     await current.drain();
     assert.equal(sent.length,1);
@@ -33,7 +35,6 @@ test('the new domain worker delivers legacy chat jobs with the original key exac
     assert.equal(JSON.parse(sent[0][1]).tag,'service-chat-'+message.id);
     assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM schedule_service_push_jobs')).rows[0].n,0);
     await current.drain();assert.equal(sent.length,1,'completed jobs are not replayed');
-    const currentTables=pushTables('https://quartservice.igabenoit.com');
     assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM ${currentTables.subscriptions}`)).rows[0].n,0,'subscriptions are not moved between origins');
   }finally{legacy?.stop();current?.stop();await f.db.close();}
 });

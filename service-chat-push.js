@@ -158,6 +158,12 @@ export async function createServiceChatPush(pool,{secret,send=webpush.sendNotifi
       for(const {origin} of origins){
         try{
           const destination=pushTables(origin);
+          let pending=false;
+          for(const queue of [destination.jobs,destination.jobs+'_private']){
+            if((await pool.query('SELECT to_regclass($1) AS name',[queue])).rows[0].name&&
+              (await pool.query(`SELECT EXISTS(SELECT 1 FROM ${queue}) AS pending`)).rows[0].pending)pending=true;
+          }
+          if(!pending)continue;
           const keys=(await pool.query(`SELECT public_key,private_key_encrypted FROM ${destination.config} WHERE id=1`)).rows[0];
           if(!keys)throw Error('Missing notification keys');
           await drainChatOrigin(destination,{subject,publicKey:keys.public_key,privateKey:decryptPushKey(keys.private_key_encrypted,secret)});
