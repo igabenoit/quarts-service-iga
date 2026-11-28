@@ -50,6 +50,16 @@ test('parcours HTTP réel isolé : employés partagés, pièces, témoignage, gr
    assert.equal(prepared.status,201,JSON.stringify(prepared.body));assert.equal(prepared.body.entry.actor.kind,'account');assert.equal(prepared.body.entry.actor.name,manager.name);assert.ok(prepared.body.entry.actor.id);
    assert.equal((await f.call('POST','/api/sst/equipment-training/entries',{cookie:m.cookie,body:{}})).status,403);
   });
+
+  await t.test('brouillon incomplet : enregistrer, reprendre après redémarrage et continuer sans motif',async()=>{
+   const first=await entry('training_form',{...emptyTrainingForm(),content:'Contenu à reprendre',note:'Notes partielles'});assert.equal(first.status,201,JSON.stringify(first.body));
+   await f.stop();await f.start();
+   const reopened=(await call('GET','equipment-training')).body.entries.find(e=>e.id===first.body.entry.id);assert.equal(reopened.data.content,'Contenu à reprendre');
+   const changed=await entry('training_form',{...reopened.data,trainer:'Formateur ajouté plus tard'},{supersedes:reopened.id});assert.equal(changed.status,201,JSON.stringify(changed.body));assert.equal(changed.body.entry.data.note,'Notes partielles');assert.equal(changed.body.entry.correction_reason,'Mise à jour du brouillon');
+   const replay=await call('POST','equipment-training/entries',{id:changed.body.entry.id,equipmentId,kind:'training_form',data:{...reopened.data,trainer:'Formateur ajouté plus tard'},supersedes:reopened.id});assert.equal(replay.status,200);assert.equal(replay.body.replayed,true);
+   const invalid=await entry('training_form',{...changed.body.entry.data,status:'completed'},{supersedes:changed.body.entry.id});assert.equal(invalid.status,400);assert.ok(invalid.body.fields.some(e=>e.field==='date'));assert.ok(invalid.body.fields.some(e=>e.field==='employeeSignature'));
+   assert.equal((await call('GET','equipment-training')).body.entries.find(e=>e.id===changed.body.entry.id).data.status,'draft');
+  });
   const now=localDay(new Date()),cutoff=localDay(new Date(Date.now()-86400000));
   const draft=await entry('preparation',{trainer:'Formateur fictif',content:'Préparer la démonstration',reference:'Manuel à confirmer'});assert.equal(draft.status,201,JSON.stringify(draft.body));assert.equal(draft.body.entry.data.date,'');
   assert.equal((await entry('assignment',{tasks:['Utilisation','Nettoyage'],active:true,replacement:false,date:now})).status,201);

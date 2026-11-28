@@ -45,3 +45,5 @@
 .sv-document .sv-box{display:inline-flex;align-items:center;justify-content:center;width:12px;height:12px;border:1px solid black;vertical-align:middle}
 .sv-document .sv-actions div{margin:4px 0}
 .sv-document .sv-lines{height:72px;background:repeating-linear-gradient(transparent 0 23px,#888 23px 24px)}
+
+.record-requirement{display:block;margin-top:6px;color:#15513d;font-size:.8rem}#recordForm [aria-invalid=true]{border:2px solid #b52727;background:#fff8f8}#recordError button{text-align:left;color:#9a2828;text-decoration:underline}#recordLeave{padding:16px;border:2px solid #167253;border-radius:12px;margin:16px 0}#recordLeave button{margin:6px}

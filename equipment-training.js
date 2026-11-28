@@ -1,3 +1,4 @@
+import {trainingFormIssues} from './public/training-form-validation.js';
 import {needsSchema} from './preview-schema.js';
 import {isDeepStrictEqual} from 'node:util';
 import {createHash} from 'node:crypto';
@@ -30,6 +31,7 @@ export function validateTrainingEntry(body,context){
    if(!guide||(!documents.some(d=>d.id===guide.data.documentId&&!d.archived_at)&&prior?.data.guideRevision!==b.guideRevision))fail('La fiche de référence a changé. Actualisez le registre.',409);
    d.guideRevision=b.guideRevision;
   }
+  const issues=trainingFormIssues(b,b.status);if(issues.length)throw Object.assign(Error('Complétez les champs indiqués. Votre formulaire peut être conservé en brouillon.'),{status:400,fields:issues});
   const completed=b.status==='completed',signatures=normalizeTrainingSignatures(b.signatures);
   // A draft may contain planned dates. Check the chronology of the evidence at finalization.
   const formDate=value=>completed&&value?past(value):day(value,false);
@@ -103,6 +105,8 @@ export function validateTrainingEntry(body,context){
  return {kind,data:d};
 }
 
+function kindDraftReason(prior,body,value){return prior.kind==='training_form'&&prior.data.status==='draft'?(text(body.correctionReason||'','motif de correction',2000,false)|| (value.data.status==='completed'?'Finalisation du brouillon':'Mise à jour du brouillon')):text(body.correctionReason,'motif de correction',2000);}
+
 export async function installEquipmentTraining(app,pool,service){
  const {access,origin,route,directory}=service;
  if (needsSchema(pool)) await pool.query(`CREATE TABLE IF NOT EXISTS sst_training_entries(
@@ -155,9 +159,11 @@ export async function installEquipmentTraining(app,pool,service){
    if((await db.query('SELECT 1 FROM sst_removed_training_entries WHERE entry_id=$1',[b.id])).rowCount)fail('Cette saisie a été supprimée.',409);
    const entries=await read(db),equipment=(await db.query('SELECT * FROM sst_records WHERE id=$1',[b.equipmentId])).rows[0];
    const v=validateTrainingEntry(b,{equipment,employees:dir.employees,entries,documents:await docs(db)});
+   const previous=b.supersedes?entries.find(e=>e.id===b.supersedes):null;
+   const requestedReason=previous?kindDraftReason(previous,b,v):(b.correctionReason||'').trim();
    const duplicate=entries.find(e=>e.id===b.id);
-   if(duplicate){if(duplicate.kind!==v.kind||duplicate.equipment_id!==b.equipmentId||!isDeepStrictEqual(duplicate.data,v.data)||duplicate.supersedes!==(b.supersedes||null)||duplicate.correction_reason!==(b.correctionReason||'').trim())fail('Identifiant déjà utilisé pour une autre saisie.',409);await db.query('COMMIT');return res.json({entry:duplicate,replayed:true});}
-   let reason='';if(b.supersedes){const prior=entries.find(e=>e.id===b.supersedes);if(!prior||prior.kind!==v.kind||prior.equipment_id!==b.equipmentId)fail('Original introuvable.');if(entries.some(e=>e.supersedes===prior.id))fail('Cette entrée a déjà été corrigée. Rechargez le registre.',409);if(['guide','procedure','confirmation','assignment'].includes(v.kind))fail('Ajoutez une nouvelle version ou une nouvelle affectation.');if(JSON.stringify(prior.data.tasks)!==JSON.stringify(v.data.tasks)||JSON.stringify(prior.data.employeeKeys)!==JSON.stringify(v.data.employeeKeys))fail('Une correction conserve les personnes et tâches originales.');if(v.kind==='training_form'){const clean=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!['signatures','status','enteredBy',...(prior.data.status==='draft'?['date','observationDate','dueDate','employeeDate','trainerDate']:[])].includes(k)));if(!isDeepStrictEqual(clean(prior.data),clean(v.data)))for(const key of ['employee','trainer'])if(v.data.signatures[key].length&&isDeepStrictEqual(v.data.signatures[key],prior.data.signatures[key]))fail('Le contenu a changé : recueillez de nouvelles signatures.');}reason=text(b.correctionReason,'motif de correction',2000);}
+   if(duplicate){if(duplicate.kind!==v.kind||duplicate.equipment_id!==b.equipmentId||!isDeepStrictEqual(duplicate.data,v.data)||duplicate.supersedes!==(b.supersedes||null)||duplicate.correction_reason!==requestedReason)fail('Identifiant déjà utilisé pour une autre saisie.',409);await db.query('COMMIT');return res.json({entry:duplicate,replayed:true});}
+   let reason='';if(b.supersedes){const prior=entries.find(e=>e.id===b.supersedes);if(!prior||prior.kind!==v.kind||prior.equipment_id!==b.equipmentId)fail('Original introuvable.');if(entries.some(e=>e.supersedes===prior.id))fail('Cette entrée a déjà été corrigée. Rechargez le registre.',409);if(['guide','procedure','confirmation','assignment'].includes(v.kind))fail('Ajoutez une nouvelle version ou une nouvelle affectation.');if(JSON.stringify(prior.data.tasks)!==JSON.stringify(v.data.tasks)||JSON.stringify(prior.data.employeeKeys)!==JSON.stringify(v.data.employeeKeys))fail('Une correction conserve les personnes et tâches originales.');if(v.kind==='training_form'){const clean=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!['signatures','status','enteredBy',...(prior.data.status==='draft'?['date','observationDate','dueDate','employeeDate','trainerDate']:[])].includes(k)));if(!isDeepStrictEqual(clean(prior.data),clean(v.data)))for(const key of ['employee','trainer'])if(v.data.signatures[key].length&&isDeepStrictEqual(v.data.signatures[key],prior.data.signatures[key]))fail('Le contenu a changé : recueillez de nouvelles signatures.');}reason=kindDraftReason(prior,b,v);}
    const actor=req.sstIdentity||{kind:'admin',name:req.sstActor};
    const entry=(await db.query('INSERT INTO sst_training_entries(id,equipment_id,kind,data,actor,supersedes,correction_reason) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[b.id,b.equipmentId,v.kind,JSON.stringify(v.data),JSON.stringify(actor),b.supersedes||null,reason])).rows[0];
    await db.query('INSERT INTO sst_events(record_id,actor,action,before_value,after_value) VALUES($1,$2,$3,$4,$5)',[b.equipmentId,req.sstActor,b.supersedes?'equipment_training.corrected':'equipment_training.'+v.kind,b.supersedes?JSON.stringify(entries.find(e=>e.id===b.supersedes)):null,JSON.stringify(entry)]);

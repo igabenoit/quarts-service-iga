@@ -1,3 +1,4 @@
+import {trainingFormIssues,trainingRequiredFields} from '../public/training-form-validation.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
@@ -6,10 +7,10 @@ import {emptyTrainingForm,FORM_SIGNERS} from '../public/training-form-schema.js'
 const source=(await readFile(new URL('../public/training-form.js',import.meta.url),'utf8')).replace(/^import .*;$/gm,'').replace(/export /g,'');
 function fixture(){
  const status={textContent:'',setAttribute(){},scrollIntoView(){}};
- const dates={employeeDate:{value:''},trainerDate:{value:''}};
- const pads=Object.fromEntries(['employee','trainer'].map(key=>[key,{closest:()=>({dataset:{tfSignature:key}}),getContext:()=>new Proxy({},{get:()=>()=>{}}),getBoundingClientRect:()=>({left:0,top:0,width:800,height:208}),setPointerCapture(){}}]));
- const dialog={innerHTML:'',querySelector:s=>s==='[data-tf-message]'?status:s.includes('employeeDate')?dates.employeeDate:s.includes('trainerDate')?dates.trainerDate:null,querySelectorAll:s=>s==='canvas'?Object.values(pads):[],showModal(){},setAttribute(){},addEventListener(){}};
- const sandbox={emptyTrainingForm,FORM_SIGNERS,topics:{},trainingTasks:[],structuredClone,crypto:{randomUUID:()=>Math.random().toString()},Intl,Date,confirm:()=>false,window:{addEventListener(){},print(){}},document:{querySelector:()=>true,createElement:()=>dialog,body:{append(){}}}};
+ const dateField=()=>({value:'',setAttribute(){},scrollIntoView(){},focus(){},closest:()=>({insertAdjacentHTML(){}})});const dates={employeeDate:dateField(),trainerDate:dateField()};
+ const pads=Object.fromEntries(['employee','trainer'].map(key=>[key,{setAttribute(){},scrollIntoView(){},focus(){},parentElement:{insertAdjacentHTML(){}},closest:()=>({dataset:{tfSignature:key},insertAdjacentHTML(){}}),getContext:()=>new Proxy({},{get:()=>()=>{}}),getBoundingClientRect:()=>({left:0,top:0,width:800,height:208}),setPointerCapture(){}}]));
+ const dialog={innerHTML:'',querySelector:s=>s==='[data-tf-message]'?status:s.includes('employeeDate')?dates.employeeDate:s.includes('trainerDate')?dates.trainerDate:null,querySelectorAll:s=>s==='canvas'?Object.values(pads):[],showModal(){},close(){this.closed=true;},setAttribute(){},addEventListener(){}};
+ const sandbox={trainingFormIssues,trainingRequiredFields,emptyTrainingForm,FORM_SIGNERS,topics:{},trainingTasks:[],structuredClone,crypto:{randomUUID:()=>Math.random().toString()},Intl,Date,confirm:()=>false,window:{addEventListener(){},print(){}},document:{querySelector:()=>true,createElement:()=>dialog,body:{append(){}}}};
  vm.createContext(sandbox);vm.runInContext(source,sandbox);
  sandbox.options={equipment:{id:'test',title:'Appareil fictif',fields:{}},employees:[{key:'test',name:'Employé fictif'}],employeeKey:'test',task:'Utilisation',department:'Test',procedures:[],actorName:'Test',save:async body=>({entry:{id:'saved',data:structuredClone(body.data)}}),onSaved:async()=>{}};
  vm.runInContext('openTrainingForm(options)',sandbox);
@@ -74,4 +75,19 @@ test('choisir et compléter les dates après les deux signatures ne perd aucun t
  await f.run("save('draft')");
  f.dialog.oninput({target:{dataset:{tf:'date'},type:'date',value:'2026-11-06',hasAttribute:()=>false}});
  await f.run("save('completed')");assert.equal(f.run('model.status'),'completed');assert.equal(f.run('JSON.stringify(model.signatures)'),before);
+});
+
+test('enregistrer, fermer, reprendre et modifier un brouillon sans motif de correction',async()=>{
+ const f=fixture();f.run("model.content='Explications commencées';dirty=true");
+ await f.run("save('draft',true)");assert.equal(f.dialog.closed,true);assert.equal(f.run('dirty'),false);
+ f.run('openTrainingForm({...options,prior})');assert.equal(f.run('model.content'),'Explications commencées');assert.doesNotMatch(f.dialog.innerHTML,/Motif de la correction/);
+ f.run("model.content+=' puis complétées';dirty=true");await f.run("save('draft')");
+ assert.equal(f.run('prior.data.content'),'Explications commencées puis complétées');assert.equal(f.run('dirty'),false);
+});
+test('échec réseau : la saisie reste ouverte; une nouvelle tentative identique conserve son identifiant',async()=>{
+ const f=fixture(),calls=[];f.sandbox.options.save=async body=>{calls.push(structuredClone(body));throw Error('Connexion interrompue');};
+ f.run("model.content='À conserver';dirty=true");await f.run("save('draft',true)");
+ assert.equal(f.run('dirty'),true);assert.notEqual(f.dialog.closed,true);assert.equal(f.run('model.content'),'À conserver');
+ await f.run("save('draft')");assert.equal(calls[0].id,calls[1].id);
+ f.run("model.content='Texte corrigé';dirty=true");await f.run("save('draft')");assert.notEqual(calls[1].id,calls[2].id);
 });
