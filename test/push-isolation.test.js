@@ -29,6 +29,8 @@ test('two origins sharing a database retain distinct keys and never consume each
     assert.equal(await count(firstTables.jobs),1);assert.equal(await count(secondTables.jobs),1);
     await second.drain();assert.equal(sent.length,1);assert.equal(sent[0][0],'secondary');
     assert.equal(await count(firstTables.jobs),1,'foreign pending job remains untouched');
+    const pending=(await f.pool.query(`SELECT attempts,lease_token FROM ${firstTables.jobs}`)).rows[0];
+    assert.equal(pending.attempts,0);assert.equal(pending.lease_token,null);
     assert.equal(await count(firstTables.subscriptions),1,'foreign credentials were not revoked');
     await first.drain();assert.equal(sent.length,2);assert.equal(sent[1][0],'primary');
     assert.equal(sent[1][1][2].vapidDetails.publicKey,existing.public_key);
