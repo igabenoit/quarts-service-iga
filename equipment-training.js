@@ -22,6 +22,23 @@ export function validateTrainingEntry(body,context){
  d.enteredBy=enteredBy;
  const document=id=>{const doc=documents.find(x=>x.id===id&&!x.archived_at);if(!doc)fail('Choisissez un original accessible dans la bibliothèque.');return doc;};
  const procedure=id=>{const p=entries.find(x=>x.id===id&&['guide','procedure'].includes(x.kind)&&x.equipment_id===equipment.id);if(!p||tasks.some(t=>!p.data.tasks.includes(t)))fail('Choisissez la fiche de référence ou la procédure couvrant les tâches de cet équipement.');if(!equipment.fields?.model||p.data.model!==equipment.fields.model)fail('Le modèle de l’équipement diffère de la procédure. Vérifiez la fiche équipement.');return p;};
+ if(kind==='training_form'&&b.paperEvidenceId){
+  const prior=entries.find(e=>e.id===body.supersedes&&e.kind==='training_form'&&e.equipment_id===equipment.id);
+  if(!prior||prior.data.status!=='draft'||b.status!=='completed'||b.paperVerified!==true)fail('Choisissez un brouillon et vérifiez la fiche papier signée.');
+  if(!isDeepStrictEqual(employeeKeys,prior.data.employeeKeys)||!isDeepStrictEqual(tasks,prior.data.tasks))fail('La fiche signée doit conserver la personne et les tâches du brouillon.');
+  const evidence=entries.find(e=>e.id===b.paperEvidenceId&&e.kind==='evidence'&&e.equipment_id===equipment.id&&!entries.some(x=>x.supersedes===e.id));
+  if(!evidence||!isDeepStrictEqual(evidence.data.employeeKeys,employeeKeys)||!isDeepStrictEqual(evidence.data.tasks,tasks)||evidence.data.date!==prior.data.date)fail('La pièce doit correspondre à la personne, aux tâches et à la date du brouillon.');
+  const doc=document(evidence.data.documentId);
+  if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(doc.mime))fail('Joignez une copie PDF ou une image de la fiche signée.');
+  past(prior.data.date);text(prior.data.trainer,'formateur',120);
+  const employeeDate=past(b.employeeDate),trainerDate=past(b.trainerDate);
+  if(employeeDate<prior.data.date||trainerDate<prior.data.date)fail('Les signatures doivent suivre la formation.');
+  const snapshot=structuredClone(prior.data);
+  snapshot.status='completed';snapshot.enteredBy=enteredBy;snapshot.employeeDate=employeeDate;snapshot.trainerDate=trainerDate;
+  snapshot.paper={evidenceId:evidence.id,documentId:doc.id,name:doc.name,sha256:doc.sha256,verified:true};
+  return {kind,data:snapshot};
+ }
+ if(kind==='training_form'&&b.paper)fail('Une fiche papier signée est conservée dans sa version originale.');
  if(kind==='training_form'){
   if(employeeKeys.length!==1||tasks.length!==1&&b.formStyle!=='checklist')fail('Un formulaire porte sur une personne et un équipement.');
   if(!['draft','completed'].includes(b.status))fail('État du formulaire invalide.');

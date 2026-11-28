@@ -99,7 +99,7 @@ export async function installTrainingPortal(app,pool,{identity,service,readDossi
  app.get(base+'/references/:id',auth,route(async(req,res)=>{
   if(!uuid(req.params.id))fail('Document introuvable.',404);
   const equipment=await available(),entries=await readEntries();
-  if(!entries.some(e=>['guide','procedure'].includes(e.kind)&&e.data.documentId===req.params.id&&equipment.some(q=>q.id===e.equipment_id&&allows(req.trainingActor,q.department_id))))fail('Document introuvable.',404);
+  if(!entries.some(e=>(['guide','procedure'].includes(e.kind)&&e.data.documentId===req.params.id||e.kind==='training_form'&&e.data.status==='completed'&&e.data.paper?.documentId===req.params.id)&&equipment.some(q=>q.id===e.equipment_id&&allows(req.trainingActor,q.department_id))))fail('Document introuvable.',404);
   const doc=(await pool.query('SELECT name,mime,data FROM sst_visible_documents WHERE id=$1 AND archived_at IS NULL',[req.params.id])).rows[0];
   if(!doc)fail('Document introuvable.',404);
   res.set('X-Content-Type-Options','nosniff').type(doc.mime).send(Buffer.from(doc.data));
