@@ -25,7 +25,11 @@ class TestPool extends EventEmitter{
 pg.Pool=TestPool;
 await import('../start.js');
 
-process.on("message",async m=>{try{if(m.onboardingMail){
+process.on("message",async m=>{try{if(m.trainingMail){
+ const {trainingPortal}=await import('../server.js');const messages=[];
+ await trainingPortal.deliver({site:'https://portail.example.invalid',send:async(payload,id)=>messages.push({payload,id})});
+ process.send({id:m.id,result:messages});return;
+}if(m.onboardingMail){
  const {sendPending}=await import('../onboarding/mail.js');
  const messages=[];
  if(m.advance)await employeeVaultPool.query("UPDATE onboarding_cases SET reminder_at=now()-interval '1 minute'");

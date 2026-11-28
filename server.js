@@ -1,3 +1,4 @@
+import {installTrainingPortal} from './training-portal.js';
 import {installCash} from './cash-order.js';
 import {installEthicsSource} from './onboarding/ethics-source.js';
 import {installEmployeeFiles} from './employee-files.js';
@@ -640,6 +641,7 @@ const sstService=await installSST(app,pool,{identity:req=>managerAccess.identity
 installSSTIntake(app,pool,sstService);
 await installInspectionGrid(app,pool,sstService);
 await installEquipmentTraining(app,pool,sstService);
+export const trainingPortal=await installTrainingPortal(app,pool,{identity:req=>managerAccess.identity(req),service:sstService});
 await installPreventionProgram(app,pool,sstService);
 let employeeVault;
 try{employeeVault=await employeeFilesStorage();}catch{logEvent('employee_vault_unavailable',{},'error');employeeVault={pool:null,status:{ready:false,message:'Le coffre canadien est indisponible ou sa configuration est incomplète. Aucune nouvelle saisie n’est permise.'}};}
