@@ -151,8 +151,25 @@ export async function createServiceChatPush(pool,{secret,send=webpush.sendNotifi
     if(running||stopped)return;running=true;
     try{
       await schedulePush.drain();
+      // Subscriptions remain bound to their original VAPID key after a domain move.
+      // The scheduled worker must consume every registered chat queue, not only its own.
+      const origins=(await pool.query('SELECT origin FROM schedule_service_push_origins')).rows;
+      const failures=[];
+      for(const {origin} of origins){
+        try{
+          const destination=pushTables(origin);
+          const keys=(await pool.query(`SELECT public_key,private_key_encrypted FROM ${destination.config} WHERE id=1`)).rows[0];
+          if(!keys)throw Error('Missing notification keys');
+          await drainChatOrigin(destination,{subject,publicKey:keys.public_key,privateKey:decryptPushKey(keys.private_key_encrypted,secret)});
+        }catch(error){failures.push(error);logEvent('push_origin_failed',{component:pushTables(origin).jobs,code:errorCode(error)},'error');}
+      }
+      if(failures.length)throw failures[0];
+    }finally{running=false;}
+  }
+  async function drainChatOrigin(tables,vapidDetails){
       for(const privateQueue of [false,true]){
       const jobTable=tables.jobs+(privateQueue?'_private':'');
+      if(!(await pool.query('SELECT to_regclass($1) AS name',[jobTable])).rows[0].name)continue;
       await pool.query(`DELETE FROM ${jobTable} WHERE created_at<clock_timestamp()-interval '24 hours' OR attempts>=8`);
       // Short leased batches prevent two instances from normally sending the same job.
       for(let batch=0;batch<10;batch++){
@@ -166,6 +183,7 @@ export async function createServiceChatPush(pool,{secret,send=webpush.sendNotifi
           if(!subscription)return;
           try{
             if(await credential(subscription.owner_key)!==subscription.credential_hash){
+              logEvent('push_delivery_result',{component:jobTable,jobId:String(job.id),requestId:String(job.message_id),code:'ACCESS_REVOKED'});
               await pool.query(`DELETE FROM ${tables.subscriptions} WHERE id=$1`,[subscription.id]);return;
             }
             // Generic payload deliberately contains no employee name, message text or photo.
@@ -177,8 +195,10 @@ export async function createServiceChatPush(pool,{secret,send=webpush.sendNotifi
             const notification=message.recipient_key?JSON.stringify({kind:message.leave_request_id&&!message.reply_to?'leave-question':'private-message',
               tag:'private-'+job.message_id,url:(subscription.owner_key.startsWith('employee:')?'/discussion?':'/discussion?mode=manager&')+'private='+encodeURIComponent(message.author_key)}):payload(job.message_id,subscription.owner_key);
             await send(subscription.subscription,notification,{vapidDetails,TTL:Math.max(0,86400-age),urgency:'high',timeout:10000});
+            logEvent('push_delivery_result',{component:jobTable,jobId:String(job.id),requestId:String(job.message_id),code:'PROVIDER_ACCEPTED'});
             await pool.query(`DELETE FROM ${jobTable} WHERE id=$1 AND lease_token=$2`,[job.id,token]);
           }catch(error){
+            logEvent('push_delivery_result',{component:jobTable,jobId:String(job.id),requestId:String(job.message_id),status:error.statusCode,code:error.statusCode===404||error.statusCode===410?'SUBSCRIPTION_EXPIRED':'RETRY'},'error');
             if(error.statusCode===404||error.statusCode===410){await pool.query(`DELETE FROM ${tables.subscriptions} WHERE id=$1`,[subscription.id]);return;}
             const delay=Math.min(3600,30*2**job.attempts);
             await pool.query(`UPDATE ${jobTable} SET due_at=clock_timestamp()+$3*interval '1 second',lease_until=NULL,lease_token=NULL WHERE id=$1 AND lease_token=$2`,[job.id,token,delay]);
@@ -186,7 +206,6 @@ export async function createServiceChatPush(pool,{secret,send=webpush.sendNotifi
         }));
       }
       }
-    }finally{running=false;}
   }
   const onWorkerError=error=>logEvent('push_worker_failed',{component:'service_chat',code:errorCode(error)},'error');
   function kick(){if(runsInWebProcess()) void drain().catch(onWorkerError);}

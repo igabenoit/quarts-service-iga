@@ -6,11 +6,37 @@ import vm from 'node:vm';
 import {readFileSync} from 'node:fs';
 import {departmentFixture} from './department-fixture.js';
 import {installServiceChat} from '../service-chat.js';
-import {createServiceChatPush,validateSubscription,encryptPushKey,decryptPushKey} from '../service-chat-push.js';
+import {createServiceChatPush,validateSubscription,encryptPushKey,decryptPushKey,pushTables} from '../service-chat-push.js';
 
 const subscription=(n=1)=>({endpoint:`https://fcm.googleapis.com/fcm/send/test-${n}`,keys:{
   p256dh:crypto.createECDH('prime256v1').generateKeys().toString('base64url'),auth:crypto.randomBytes(16).toString('base64url')
 }});
+
+test('the new domain worker delivers legacy chat jobs with the original key exactly once',async()=>{
+  const f=await departmentFixture();let legacy,current;
+  const sent=[];
+  try{
+    const app=express();
+    legacy=await installServiceChat(app,f.pool,{employeePortal:f.service.employeePortal,managerAccess:{identity:async()=>null},sameOrigin:(_q,_s,next)=>next(),
+      pushFactory:pool=>createServiceChatPush(pool,{secret:'migration-test',scope:'https://quarts-service-iga.onrender.com',startWorker:false,send:async()=>{throw Error('Old worker must not run');}})});
+    current=await createServiceChatPush(f.pool,{secret:'migration-test',scope:'https://quartservice.igabenoit.com',startWorker:false,send:async(...args)=>sent.push(args)});
+    const device=subscription(91),deviceId=crypto.randomUUID();
+    await f.pool.query('INSERT INTO schedule_service_push_subscriptions(id,owner_key,credential_hash,endpoint_hash,subscription) VALUES($1,$2,$3,$4,$5)',[deviceId,'admin',await legacy.credential('admin'),'test-legacy',JSON.stringify(device)]);
+    const message=(await f.pool.query("INSERT INTO schedule_service_messages(author_key,author_name,request_id,body) VALUES('employee:123','Fictive', $1,'Notification migration test') RETURNING id,author_key AS \"authorKey\"",[crypto.randomUUID()])).rows[0];
+    await current.enqueue(f.pool,message);
+    assert.equal((await f.pool.query('SELECT attempts FROM schedule_service_push_jobs')).rows[0].attempts,0);
+    await current.drain();
+    assert.equal(sent.length,1);
+    assert.equal(sent[0][0].endpoint,device.endpoint);
+    assert.equal(sent[0][2].vapidDetails.publicKey,legacy.publicKey);
+    assert.notEqual(sent[0][2].vapidDetails.publicKey,current.publicKey);
+    assert.equal(JSON.parse(sent[0][1]).tag,'service-chat-'+message.id);
+    assert.equal((await f.pool.query('SELECT count(*)::int AS n FROM schedule_service_push_jobs')).rows[0].n,0);
+    await current.drain();assert.equal(sent.length,1,'completed jobs are not replayed');
+    const currentTables=pushTables('https://quartservice.igabenoit.com');
+    assert.equal((await f.pool.query(`SELECT count(*)::int AS n FROM ${currentTables.subscriptions}`)).rows[0].n,0,'subscriptions are not moved between origins');
+  }finally{legacy?.stop();current?.stop();await f.db.close();}
+});
 test('push endpoints exclude arbitrary hosts, private URLs, credentials and malformed keys',()=>{
   const good=subscription();assert.deepEqual(validateSubscription(good),good);
   for(const endpoint of ['http://fcm.googleapis.com/x','https://127.0.0.1/','https://evil.test/','https://fcm.googleapis.com.evil.test/x','https://user:pass@fcm.googleapis.com/x','https://web.push.apple.com:444/x']){
