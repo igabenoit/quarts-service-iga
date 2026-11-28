@@ -5,7 +5,7 @@ const libraries=()=>libraryPromise??=(async()=>{await script('/vendor/jszip.js')
 export async function displayDocument(host,doc){
  host.replaceChildren();const status=document.createElement('p');status.textContent='Chargement du document…';host.append(status);
  try{
-  const response=await fetch('/api/sst/documents/'+doc.id,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error('Le document ne peut pas être ouvert. Vérifiez votre connexion administrateur.');const data=await response.arrayBuffer();if(!host.isConnected)return;
+  const response=await fetch('/api/sst/documents/'+doc.id,{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw Error('Le document ne peut pas être ouvert. Vérifiez votre connexion au portail.');const data=await response.arrayBuffer();if(!host.isConnected)return;
   if(/\.docx$/i.test(doc.name)){
    await libraries();const zip=await window.JSZip.loadAsync(data);
    // Rendering stays local to the browser. Remove external relationships and HTML chunks.
@@ -14,7 +14,7 @@ export async function displayDocument(host,doc){
    host.replaceChildren();const frame=document.createElement('iframe');frame.title='Programme de prévention — document original remplissable';frame.setAttribute('sandbox','allow-same-origin allow-modals');frame.className='pp-original-frame';
    const loaded=new Promise(resolve=>{frame.onload=resolve;});frame.src='/api/sst/document-frame';host.append(frame);await loaded;
    if(!host.isConnected)return;const body=frame.contentDocument?.body;
-   if(!body)throw Error('Le lecteur du programme ne peut pas s’ouvrir. Actualisez la page et vérifiez votre connexion administrateur.');
+   if(!body)throw Error('Le lecteur du programme ne peut pas s’ouvrir. Actualisez la page et vérifiez votre connexion au portail.');
    await window.docx.renderAsync(sanitized,body,frame.contentDocument.head,{className:'docx',inWrapper:true,breakPages:true,ignoreLastRenderedPageBreak:false,renderAltChunks:false,useBase64URL:true});
    await mountEditor(host,doc,body,frame);return;
   }else if(doc.mime==='application/pdf'||/\.pdf$/i.test(doc.name)){

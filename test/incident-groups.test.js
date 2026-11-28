@@ -30,12 +30,12 @@ test('Suivi collectif et regroupement : autorisations, atomicité, originaux, hi
  const backup=(await call('export')).body;assert.equal(backup.records.find(r=>r.id===b).event_group_id,a);assert.equal(backup.documents.find(d=>d.id===docId).record_id,b);assert.equal(Buffer.from(backup.documents.find(d=>d.id===docId).dataBase64,'base64').toString(),'%PDF-1.4\nOriginal fictif\n%%EOF');
  const events=backup.events.filter(e=>e.record_id===a);assert.ok(events.some(e=>e.action==='incident.grouped'&&e.before_value.event_group_id===null&&e.after_value.event_group_id===a));assert.ok(events.some(e=>e.action==='incident.followup.updated'&&e.before_value.status==='draft'&&e.after_value.status==='done'&&e.actor&&e.created_at));
  assert.equal((await call('incidents/group',{operation:'ungroup',records:await batch([a,b])})).status,200);assert.equal((await get()).find(r=>r.id===b).event_group_id,null);
- // A manager remains unable to modify or group confidential SST records.
+ // Active managers can follow up and group SST records.
  const meta=(await f.call('GET','/api/departments/meta',{cookie:admin})).body,dept=meta.departments[0];
  const person=await f.call('POST','/api/departments/people',{cookie:admin,body:{name:'Gestion fictive groupes',group:'regular',active:true,departments:[dept.id],availability:{},employeeCode:'887763'}});
  const account={name:'Gestion fictive',login:'group.test',password:'Example-test-12345',active:true,departments:[dept.id],personId:person.body.id};
  assert.equal((await f.call('POST','/api/manager-accounts',{cookie:admin,headers:{Origin:f.base},body:account})).status,200);
  const manager=(await f.call('POST','/api/manager-login',{body:{login:account.login,password:account.password}})).cookie;
- for(const path of ['incidents/followup','incidents/group'])assert.equal((await f.call('POST','/api/sst/'+path,{cookie:manager,headers,body:{records:await batch([a,b]),operation:'group',anchorId:a,status:'done'}})).status,403);
+ for(const path of ['incidents/followup','incidents/group'])assert.equal((await f.call('POST','/api/sst/'+path,{cookie:manager,headers,body:{records:await batch([a,b]),operation:'group',anchorId:a,status:'done'}})).status,200);
  }finally{await f.close();}
 });

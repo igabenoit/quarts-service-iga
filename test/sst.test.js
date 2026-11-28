@@ -29,15 +29,22 @@ test('SST : administration, répertoire partagé en lecture seule, preuves, hist
    assert.ok(directory.employees.find(p=>p.name==='Employé SST Service').departments.includes(service.id));assert.ok(!JSON.stringify(directory.employees).includes('445566'));
    const after=(await f.call('GET','/api/departments/meta',{cookie:admin})).body;assert.deepEqual(after,before);
   });
-  await t.test('un gérant authentifié conserve ses horaires mais ne peut pas ouvrir les dossiers SST',async()=>{
+  await t.test('un gérant authentifié ouvre le SST et consigne une formation, sans opérations administratives',async()=>{
    const people=(await f.call('GET','/api/departments/meta',{cookie:admin})).body.people;
    const manager={name:'Gestion SST test',login:'sst.manager',password:'Example-password-123',active:true,departments:[department.id],personId:standalone.body.id};
    const created=await f.call('POST','/api/manager-accounts',{cookie:admin,headers:{Origin:f.base},body:manager});assert.equal(created.status,200,JSON.stringify(created.body));
    const login=await f.call('POST','/api/manager-login',{body:{login:manager.login,password:manager.password}});assert.equal(login.status,200,JSON.stringify(login.body));
-   for(const path of ['access','state','history','export','documents/00000000-0000-4000-8000-000000000000'])assert.equal((await f.call('GET','/api/sst/'+path,{cookie:login.cookie})).status,403);
-   assert.equal((await f.call('POST','/api/sst/records',{cookie:login.cookie,headers,body:{}})).status,403);
+   for(const path of ['access','state','history'])assert.equal((await f.call('GET','/api/sst/'+path,{cookie:login.cookie})).status,200);
+   for(const path of ['export','audit-export'])assert.equal((await f.call('GET','/api/sst/'+path,{cookie:login.cookie})).status,403);
+   assert.equal((await f.call('GET','/api/sst/state',{cookie:login.cookie})).body.permissions.administration,false);
+   const training=await f.call('POST','/api/sst/records',{cookie:login.cookie,headers,body:{kind:'training',title:'Formation donnée par le gérant',status:'done',employeeKey:directory.employees.find(p=>p.name==='Employé SST Boulangerie').key,departmentId:department.id,eventDate:'2026-10-01',fields:{trainer:manager.name,verification:'Exercice observé'}}});
+   assert.equal(training.status,200,JSON.stringify(training.body));
+   const history=await f.call('GET','/api/sst/history?id='+training.body.id,{cookie:login.cookie});assert.equal(history.body.events[0].actor,manager.name);
+   assert.equal((await f.call('POST','/api/sst/records',{cookie:login.cookie,body:{}})).status,403);
    assert.equal((await f.call('POST','/api/sst/import',{cookie:login.cookie,headers,body:{}})).status,403);
    assert.equal((await f.call('GET','/api/departments/meta',{cookie:login.cookie})).status,200);
+   await f.query('UPDATE schedule_manager_accounts SET active=FALSE WHERE login=$1',[manager.login]);
+   for(const path of ['access','state','equipment-training'])assert.equal((await f.call('GET','/api/sst/'+path,{cookie:login.cookie})).status,401);
   });
   const person=directory.employees.find(p=>p.name==='Employé SST Service');
   const input={kind:'training',title:'Trancheur — formation test',status:'open',employeeKey:person.key,departmentId:service.id,eventDate:'2026-10-01',fields:{trainer:'Formateur test',verification:'Exercice pratique observé'}};

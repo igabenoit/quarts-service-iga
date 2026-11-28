@@ -104,7 +104,7 @@ export function validateTrainingEntry(body,context){
 }
 
 export async function installEquipmentTraining(app,pool,service){
- const {admin,origin,route,directory}=service;
+ const {access,origin,route,directory}=service;
  if (needsSchema(pool)) await pool.query(`CREATE TABLE IF NOT EXISTS sst_training_entries(
  id UUID PRIMARY KEY,equipment_id UUID NOT NULL REFERENCES sst_records(id),kind TEXT NOT NULL,
  data JSONB NOT NULL,actor JSONB NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),
@@ -119,11 +119,11 @@ export async function installEquipmentTraining(app,pool,service){
  CREATE TRIGGER sst_training_immutable_trigger BEFORE UPDATE OR DELETE ON sst_training_entries FOR EACH ROW EXECUTE FUNCTION sst_training_immutable();`);
  const read=async(db=pool)=>JSON.parse(JSON.stringify((await db.query('SELECT * FROM sst_visible_training_entries ORDER BY created_at,id')).rows));
  const docs=async(db=pool)=>(await db.query('SELECT id,record_id,name,mime,size,sha256,version,created_at,archived_at FROM sst_visible_documents ORDER BY created_at')).rows;
- app.get('/api/sst/equipment-training',admin,route(async(req,res)=>{
+ app.get('/api/sst/equipment-training',access,route(async(req,res)=>{
   const [dir,records,entries,documents]=await Promise.all([directory(),pool.query("SELECT * FROM sst_records WHERE kind='equipment' ORDER BY title"),read(),docs()]);
   res.json({...dir,equipment:records.rows,entries,documents,actor:req.sstIdentity||{kind:'admin',name:req.sstActor}});
  }));
- app.post('/api/sst/equipment-training/entries/:id/delete',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/equipment-training/entries/:id/delete',access,origin,route(async(req,res)=>{
   const id=req.params.id;
   if(!uuid(id))fail('Formation introuvable.',404);
   const db=await pool.connect();
@@ -147,7 +147,7 @@ export async function installEquipmentTraining(app,pool,service){
    await db.query('COMMIT');res.json({ok:true});
   }catch(e){await db.query('ROLLBACK');throw e}finally{db.release();}
  }));
- app.post('/api/sst/equipment-training/entries',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/equipment-training/entries',access,origin,route(async(req,res)=>{
   const b=req.body;if(!b||!uuid(b.id)||!uuid(b.equipmentId))fail('Identifiant de saisie invalide.');
   const dir=await directory(),db=await pool.connect();
   try{
@@ -164,7 +164,7 @@ export async function installEquipmentTraining(app,pool,service){
    await db.query('COMMIT');res.status(201).json({entry});
   }catch(e){await db.query('ROLLBACK');throw e}finally{db.release();}
  }));
- app.get('/api/sst/equipment-training/report',admin,route(async(req,res)=>{
+ app.get('/api/sst/equipment-training/report',access,route(async(req,res)=>{
   const cutoff=day(req.query.cutoff),equipmentId=req.query.equipmentId||'',employeeKey=req.query.employeeKey||'';
   if(!equipmentId&&!employeeKey)fail('Choisissez un équipement ou un employé.');
   if(equipmentId&&!uuid(equipmentId))fail('Équipement invalide.');

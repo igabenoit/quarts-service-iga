@@ -1,6 +1,6 @@
 # Espace Santé et sécurité
 
-Accessible à `/sst` depuis le menu administrateur de Quarts Service. Le serveur réserve toutes les API SST, les fichiers et les sauvegardes à la session d’administration existante. Les comptes individuels de gérants n’y ont pas accès dans cette première version.
+Accessible à `/sst` depuis le menu des gérants et de la direction. Les comptes de gérants actifs peuvent consulter et gérer les dossiers SST du magasin, joindre les preuves et consigner les formations, y compris les formations aux équipements. Leur identité est conservée dans les saisies et l’historique. Les comptes désactivés et les sessions expirées sont refusés à chaque requête. L’import de lots, les exports globaux et l’autorisation de nouveaux destinataires restent réservés à la direction.
 
 ## Utilisation
 

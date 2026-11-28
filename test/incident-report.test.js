@@ -47,7 +47,8 @@ test('Rapport : dossier employé, corrections, historique, export et autorisatio
  const manager={name:'Gérant fictif enquête',login:'test.enquete',password:'Example-test-12345',active:true,departments:[dept.id],personId:person.body.id};
  assert.equal((await f.call('POST','/api/manager-accounts',{cookie:admin,headers:{Origin:f.base},body:manager})).status,200);
  const login=await f.call('POST','/api/manager-login',{body:{login:manager.login,password:manager.password}});
- for(const path of ['state','history?id='+id,'export'])assert.equal((await f.call('GET','/api/sst/'+path,{cookie:login.cookie})).status,403);
- assert.equal((await f.call('POST','/api/sst/records',{cookie:login.cookie,headers,body:{...update,version:2}})).status,403);
+ for(const path of ['state','history?id='+id])assert.equal((await f.call('GET','/api/sst/'+path,{cookie:login.cookie})).status,200);
+ assert.equal((await f.call('GET','/api/sst/export',{cookie:login.cookie})).status,403);
+ assert.equal((await f.call('POST','/api/sst/records',{cookie:login.cookie,headers,body:{...update,version:2}})).status,200);
  }finally{await f.close();}
 });

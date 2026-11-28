@@ -43,7 +43,12 @@ test('parcours HTTP réel isolé : employés partagés, pièces, témoignage, gr
    const manager={name:'Gérant test',login:'training.manager',password:'Example-password-123',active:true,departments:[department.id],personId:Number(person.key.split(':')[1])};
    assert.equal((await f.call('POST','/api/manager-accounts',{cookie,headers:{Origin:f.base},body:manager})).status,200);
    const m=await f.call('POST','/api/manager-login',{body:{login:manager.login,password:manager.password}});assert.equal(m.status,200);
-   for(const p of ['equipment-training','equipment-training/report?equipmentId='+equipmentId+'&cutoff=2026-11-01','documents/'+documentId,'export'])assert.equal((await f.call('GET','/api/sst/'+p,{cookie:m.cookie})).status,403);
+   for(const p of ['equipment-training','equipment-training/report?equipmentId='+equipmentId+'&cutoff=2026-11-01','documents/'+documentId])assert.equal((await f.call('GET','/api/sst/'+p,{cookie:m.cookie})).status,200);
+   assert.equal((await f.call('GET','/api/sst/export',{cookie:m.cookie})).status,403);
+   const proof=await fetch(f.base+'/api/sst/documents?recordId='+equipmentId,{method:'POST',headers:{cookie:m.cookie,...headers,'Content-Type':'application/octet-stream','X-Filename':'Formation-fictive.pdf'},body:binary});assert.equal(proof.status,201);assert.equal((await proof.json()).id,documentId);
+   const prepared=await f.call('POST','/api/sst/equipment-training/entries',{cookie:m.cookie,headers,body:{id:randomUUID(),equipmentId,kind:'preparation',data:{...scope,trainer:manager.name,content:'Préparer la démonstration du gérant',reference:'Manuel'}}});
+   assert.equal(prepared.status,201,JSON.stringify(prepared.body));assert.equal(prepared.body.entry.actor.kind,'account');assert.equal(prepared.body.entry.actor.name,manager.name);assert.ok(prepared.body.entry.actor.id);
+   assert.equal((await f.call('POST','/api/sst/equipment-training/entries',{cookie:m.cookie,body:{}})).status,403);
   });
   const now=localDay(new Date()),cutoff=localDay(new Date(Date.now()-86400000));
   const draft=await entry('preparation',{trainer:'Formateur fictif',content:'Préparer la démonstration',reference:'Manuel à confirmer'});assert.equal(draft.status,201,JSON.stringify(draft.body));assert.equal(draft.body.entry.data.date,'');

@@ -51,10 +51,10 @@ if(path==='/horaire-famille'){
  if(user){
   const admin=user.kind==='admin';
   const items=[['Dossiers d’employés','/dossiers-employes'],['Formations des employés','/formations'],['Mesures disciplinaires','/dossiers-employes#mesures'],['Horaires des départements','/departements'],
-   ['Gestion des congés','/conges-gestion'],['Gestion des disponibilités','/disponibilites-gestion']];
+   ['Santé et sécurité','/sst'],['Gestion des congés','/conges-gestion'],['Gestion des disponibilités','/disponibilites-gestion']];
   if(!admin)items.push(['Horaires de mon département','/horaires-departements?vue=gerant']);
   if(admin&&user.authentication==='passkey'&&Number(user.personId)===69574)items.splice(2,0,['Affichage de poste TUAC','/affichages-tuac']);
-  if(admin)items.push(['Commande de numéraire','/numeraire'],['Santé et sécurité','/sst'],['Horaires du magasin','/horaires-departements?vue=magasin'],
+  if(admin)items.push(['Commande de numéraire','/numeraire'],['Horaires du magasin','/horaires-departements?vue=magasin'],
    ['Commandes de chandails','/chandails-gestion'],['Gestion des accès','/acces'],['Clés des employés','/cles-employes'],
    ['Accès familiaux','/acces-famille'],['Courriels des employés','/courriels']);
   if(user.serviceAccess)items.push(['Quarts Service','/'],['Discussion du Service','/discussion?mode=manager']);

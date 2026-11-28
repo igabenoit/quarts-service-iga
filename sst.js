@@ -82,18 +82,19 @@ export async function installSST(app,pool,{identity}){
    CREATE TABLE IF NOT EXISTS sst_imports(id UUID PRIMARY KEY,digest TEXT NOT NULL,label TEXT NOT NULL,record_count INTEGER NOT NULL,document_count INTEGER NOT NULL,report_id UUID REFERENCES sst_records(id),imported_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp());
    CREATE INDEX IF NOT EXISTS sst_records_kind ON sst_records(kind,archived_at);CREATE INDEX IF NOT EXISTS sst_events_record ON sst_events(record_id,id);`);await schemaDb.query('COMMIT')}catch(error){await schemaDb.query('ROLLBACK');throw error}finally{schemaDb.release()}
  }
- const admin=async(req,res,next)=>{try{const who=await identity(req);if(!who)return res.status(401).json({error:'Connectez-vous avec le compte administrateur de Quarts Service.'});if(who.kind!=='admin')return res.status(403).json({error:'Cet espace SST est réservé à l’administration.'});req.sstActor=who.name||'Administration';req.sstIdentity={kind:who.kind,name:who.name||'Administration',...(who.id?{id:who.id}:{})};res.set('Cache-Control','no-store');next()}catch{res.status(503).json({error:'Accès SST temporairement indisponible.'})}};
+ const access=async(req,res,next)=>{try{const who=await identity(req);if(!who)return res.status(401).json({error:'Connectez-vous avec votre compte de gérant ou de direction de Quarts Service.'});if(!['admin','account'].includes(who.kind))return res.status(403).json({error:'Cet espace SST est réservé aux gérants et à la direction.'});req.sstActor=who.name||(who.kind==='admin'?'Administration':'Gérant');req.sstIdentity={kind:who.kind,name:req.sstActor,...(who.id?{id:who.id}:{})};res.set('Cache-Control','no-store');next()}catch{res.status(503).json({error:'Accès SST temporairement indisponible.'})}};
+ const admin=(req,res,next)=>access(req,res,()=>{if(req.sstIdentity.kind!=='admin')return res.status(403).json({error:'Cette opération SST est réservée à l’administration.'});next()});
  const origin=(req,res,next)=>{if(req.get('origin')!==`${req.protocol}://${req.get('host')}`||req.get('x-sst-request')!=='1')return res.status(403).json({error:'Rechargez l’espace SST avant de réessayer.'});next()};
  const route=fn=>async(req,res)=>{try{await fn(req,res)}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Le dossier n’a pas pu être enregistré. Les données existantes sont conservées.'})}};
  const tx=async fn=>{const db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(835107)');const result=await fn(db);await db.query('COMMIT');return result}catch(e){await db.query('ROLLBACK');throw e}finally{db.release()}};
  const record=async(db,id)=>{if(!uuid(id))fail('Dossier introuvable.',404);const r=(await db.query('SELECT * FROM sst_records WHERE id=$1',[id])).rows[0];if(!r)fail('Dossier introuvable.',404);return r};
  const audit=(db,req,action,before,after,recordId=null,documentId=null)=>db.query('INSERT INTO sst_events(record_id,document_id,actor,action,before_value,after_value) VALUES($1,$2,$3,$4,$5,$6)',[recordId,documentId,req.sstActor,action,before?JSON.stringify(before):null,after?JSON.stringify(after):null]);
- app.get('/api/sst/access',admin,(_req,res)=>res.json({active:true}));
+ app.get('/api/sst/access',access,(_req,res)=>res.json({active:true}));
  const readOriginal=async id=>{
   if((await pool.query('SELECT 1 FROM sst_removed_documents WHERE document_id=$1',[id])).rowCount)return null;
   return (await pool.query('SELECT name,mime,data FROM sst_visible_documents WHERE id=$1',[id])).rows[0]||(employeeFiles?await employeeFiles.read(id):null);
  };
- app.post('/api/sst/documents/:id/delete',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/documents/:id/delete',access,origin,route(async(req,res)=>{
   const id=req.params.id;
   if(!uuid(id)||!Number.isInteger(req.body?.version))fail('Document invalide.');
   await tx(async db=>{
@@ -108,12 +109,12 @@ export async function installSST(app,pool,{identity}){
   });
   res.json({ok:true});
  }));
- app.get('/api/sst/state',admin,route(async(_req,res)=>{const [directory,records,docs,imports]=await Promise.all([sstDirectory(pool),pool.query('SELECT * FROM sst_records ORDER BY updated_at DESC'),pool.query('SELECT id,record_id,name,mime,size,sha256,version,created_at,archived_at FROM sst_visible_documents ORDER BY created_at DESC'),pool.query('SELECT id,label,record_count,document_count,report_id,imported_at FROM sst_imports ORDER BY imported_at DESC')]);const shared=await sharedFiles();res.json({...directory,records:[...records.rows,...shared.records],documents:[...docs.rows,...shared.documents],imports:imports.rows,sharedFilesWarning:shared.warning||null})}));
+ app.get('/api/sst/state',access,route(async(req,res)=>{const [directory,records,docs,imports]=await Promise.all([sstDirectory(pool),pool.query('SELECT * FROM sst_records ORDER BY updated_at DESC'),pool.query('SELECT id,record_id,name,mime,size,sha256,version,created_at,archived_at FROM sst_visible_documents ORDER BY created_at DESC'),pool.query('SELECT id,label,record_count,document_count,report_id,imported_at FROM sst_imports ORDER BY imported_at DESC')]);const shared=await sharedFiles();res.json({permissions:{administration:req.sstIdentity.kind==='admin'},...directory,records:[...records.rows,...shared.records],documents:[...docs.rows,...shared.documents],imports:imports.rows,sharedFilesWarning:shared.warning||null})}));
  const incidentBatch=async(db,items)=>{
   if(!Array.isArray(items)||!items.length||items.length>500||items.some(x=>!uuid(x?.id)||!Number.isSafeInteger(x.version)||x.version<1)||new Set(items.map(x=>x.id)).size!==items.length)fail('Sélection de dossiers invalide.');
   const rows=[];for(const item of items){const row=await record(db,item.id);if(row.kind!=='incident'||row.archived_at)fail('Sélectionnez uniquement des fiches actives d’incidents et enquêtes.');if(row.version!==item.version)fail('Une fiche a changé. Actualisez avant de recommencer.',409);rows.push(row);}return rows;
  };
- app.post('/api/sst/incidents/followup',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/incidents/followup',access,origin,route(async(req,res)=>{
   const {status,owner,records}=req.body||{};
   if(status===undefined&&owner===undefined)fail('Choisissez un état ou un responsable.');
   if(status!==undefined&&!['draft','progress','done'].includes(status))fail('État invalide.');
@@ -126,7 +127,7 @@ export async function installSST(app,pool,{identity}){
    await audit(db,req,'incident.followup.updated',before,await record(db,before.id),before.id);
   }return rows.length;});res.json({count});
  }));
- app.post('/api/sst/incidents/group',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/incidents/group',access,origin,route(async(req,res)=>{
   const {records,anchorId,operation}=req.body||{};if(!['group','ungroup'].includes(operation))fail('Opération invalide.');
   const count=await tx(async db=>{const rows=await incidentBatch(db,records),ids=rows.map(r=>r.id);
    if(operation==='group'&&(rows.length<2||!ids.includes(anchorId)))fail('Sélectionnez au moins deux fiches et une fiche principale.');
@@ -136,7 +137,7 @@ export async function installSST(app,pool,{identity}){
     await audit(db,req,operation==='group'?'incident.grouped':'incident.ungrouped',before,await record(db,before.id),before.id);
    }return rows.length;});res.json({count});
  }));
- app.post('/api/sst/records',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/records',access,origin,route(async(req,res)=>{
   const v=normalizeSST(req.body),directory=await sstDirectory(pool),person=directory.employees.find(p=>p.key===v.employeeKey);
   if(v.employeeKey&&!person)fail('Cet employé ne figure plus dans le répertoire.');if(v.departmentId&&!directory.departments.some(d=>d.id===v.departmentId))fail('Département introuvable.');
   const id=await tx(async db=>{let before=null;if(req.body.id){before=await record(db,req.body.id);if(before.archived_at)fail('Restaurez ce dossier avant de le modifier.',409);if(req.body.version!==before.version)fail('Ce dossier a changé. Actualisez avant de réessayer.',409);if(v.kind!==before.kind)fail('Le type de dossier ne peut pas être changé.');}
@@ -162,8 +163,8 @@ export async function installSST(app,pool,{identity}){
    else await db.query('INSERT INTO sst_records(title,status,employee_key,employee_name,department_id,related_id,owner,event_date,due_date,details,fields,id,kind) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[...values,v.kind]);
    const after=await record(db,id);await audit(db,req,before?'record.updated':'record.created',before,previousReport||previousWelcome&&before.status==='done'?{...after,correction_reason:req.body.correctionReason.trim()}:after,id);return id;});res.json({id});
  }));
- app.post('/api/sst/records/:id/archive',admin,origin,route(async(req,res)=>{if(typeof req.body?.archived!=='boolean')fail('État invalide.');await tx(async db=>{const before=await record(db,req.params.id);if(before.version!==req.body.version)fail('Ce dossier a changé. Actualisez.',409);await db.query('UPDATE sst_records SET archived_at=CASE WHEN $1 THEN clock_timestamp() ELSE NULL END,version=version+1,updated_at=clock_timestamp() WHERE id=$2',[req.body.archived,before.id]);await audit(db,req,req.body.archived?'record.archived':'record.restored',before,await record(db,before.id),before.id)});res.json({ok:true})}));
- app.get('/api/sst/history',admin,route(async(req,res)=>{if(req.query.id&&!uuid(req.query.id))fail('Dossier invalide.');const events=await pool.query('SELECT * FROM sst_events WHERE ($1::uuid IS NULL OR record_id=$1) ORDER BY id DESC LIMIT 300',[req.query.id||null]);res.json({events:events.rows})}));
+ app.post('/api/sst/records/:id/archive',access,origin,route(async(req,res)=>{if(typeof req.body?.archived!=='boolean')fail('État invalide.');await tx(async db=>{const before=await record(db,req.params.id);if(before.version!==req.body.version)fail('Ce dossier a changé. Actualisez.',409);await db.query('UPDATE sst_records SET archived_at=CASE WHEN $1 THEN clock_timestamp() ELSE NULL END,version=version+1,updated_at=clock_timestamp() WHERE id=$2',[req.body.archived,before.id]);await audit(db,req,req.body.archived?'record.archived':'record.restored',before,await record(db,before.id),before.id)});res.json({ok:true})}));
+ app.get('/api/sst/history',access,route(async(req,res)=>{if(req.query.id&&!uuid(req.query.id))fail('Dossier invalide.');const events=await pool.query('SELECT * FROM sst_events WHERE ($1::uuid IS NULL OR record_id=$1) ORDER BY id DESC LIMIT 300',[req.query.id||null]);res.json({events:events.rows})}));
  async function authorizeDocument(db,req,metadata) {
    if(metadata.recordId && (await record(db,metadata.recordId)).archived_at) fail('Ce dossier est archivé.',409);
  }
@@ -177,23 +178,23 @@ export async function installSST(app,pool,{identity}){
    return id;
  }
  const documentOptions=req=>({recordId:req.query.recordId||null});
- installDocumentUploads(app,{path:'/api/sst/documents',auth:admin,origin,wrap:route,transaction:tx,pool,
+ installDocumentUploads(app,{path:'/api/sst/documents',auth:access,origin,wrap:route,transaction:tx,pool,
    owner:req=>JSON.stringify([req.sstIdentity.kind,req.sstIdentity.id??req.sstActor]),target:req=>req.query.recordId||'',
    options:documentOptions,authorize:authorizeDocument,save:fileDocument});
- app.post('/api/sst/documents',admin,origin,express.raw({type:'application/octet-stream',limit:'12mb'}),route(async(req,res)=>{
+ app.post('/api/sst/documents',access,origin,express.raw({type:'application/octet-stream',limit:'12mb'}),route(async(req,res)=>{
    const bytes=req.body;
    if(!Buffer.isBuffer(bytes)||!bytes.length) fail('Choisissez un fichier non vide.');
    const name=originalName(req,'document'),metadata=documentOptions(req);
    const id=await tx(async db=>{await authorizeDocument(db,req,metadata);return fileDocument(db,req,null,bytes,name,metadata);});
    res.status(201).json({id});
  }));
- app.get('/api/sst/documents/:id',admin,route(async(req,res)=>{if(!uuid(req.params.id))fail('Document introuvable.',404);const r=await readOriginal(req.params.id);if(!r)fail('Document introuvable.',404);res.set({'Content-Type':r.mime,'Content-Disposition':`${r.mime==='application/octet-stream'?'attachment':'inline'}; filename*=UTF-8''${encodeURIComponent(r.name)}`,'Content-Security-Policy':"sandbox; default-src 'none'; frame-ancestors 'self'",'X-Frame-Options':'SAMEORIGIN','X-Content-Type-Options':'nosniff'});await sendPrivateBytes(res,r.data)}));
+ app.get('/api/sst/documents/:id',access,route(async(req,res)=>{if(!uuid(req.params.id))fail('Document introuvable.',404);const r=await readOriginal(req.params.id);if(!r)fail('Document introuvable.',404);res.set({'Content-Type':r.mime,'Content-Disposition':`${r.mime==='application/octet-stream'?'attachment':'inline'}; filename*=UTF-8''${encodeURIComponent(r.name)}`,'Content-Security-Policy':"sandbox; default-src 'none'; frame-ancestors 'self'",'X-Frame-Options':'SAMEORIGIN','X-Content-Type-Options':'nosniff'});await sendPrivateBytes(res,r.data)}));
  const configuredRecipients=()=>(process.env.SST_MAIL_RECIPIENTS||'').split(',').map(normalizeEmail).filter(Boolean);
- app.get('/api/sst/mail-recipients',admin,route(async(req,res)=>{
+ app.get('/api/sst/mail-recipients',access,route(async(req,res)=>{
   const {rows}=await pool.query('SELECT email FROM sst_mail_recipients ORDER BY email');
   res.json({addresses:[...new Set([...configuredRecipients(),...rows.map(r=>r.email)])].sort()});
  }));
- app.post('/api/sst/mail-recipients',admin,origin,route(async(req,res)=>{
+ app.post('/api/sst/mail-recipients',access,origin,route(async(req,res)=>{
   const who=await identity(req);
   if(who?.kind!=='admin'||who.authentication!=='passkey'||!who.personId)fail('Connectez-vous avec votre clé de direction pour autoriser une adresse.',403);
   const email=normalizeEmail(req.body?.email);
@@ -204,9 +205,9 @@ export async function installSST(app,pool,{identity}){
   });
   res.json({email});
  }));
- app.post('/api/sst/documents/:id/email',admin,origin,route(sendDocument));
- app.post('/api/sst/first-aid/email',admin,origin,route(sendDocument));
- app.post('/api/sst/document-pdf/email',admin,origin,express.raw({type:'application/pdf',limit:'12mb'}),route(sendDocument));
+ app.post('/api/sst/documents/:id/email',access,origin,route(sendDocument));
+ app.post('/api/sst/first-aid/email',access,origin,route(sendDocument));
+ app.post('/api/sst/document-pdf/email',access,origin,express.raw({type:'application/pdf',limit:'12mb'}),route(sendDocument));
  async function sendDocument(req,res){
   const firstAid=req.path.endsWith('/first-aid/email');
   const generated=!req.params.id&&!firstAid;
@@ -248,8 +249,8 @@ export async function installSST(app,pool,{identity}){
   await audit(pool,req,'document.email.accepted',null,{id,to,requestId});
   res.json({ok:true});
  }
- app.post('/api/sst/documents/:id/move',admin,origin,route(async(req,res)=>{if(!uuid(req.params.id)||!uuid(req.body?.recordId))fail('Dossier invalide.');await tx(async db=>{const before=(await db.query('SELECT id,record_id,name,sha256,version,archived_at FROM sst_visible_documents WHERE id=$1',[req.params.id])).rows[0];if(!before)fail('Document introuvable.',404);if(before.version!==req.body.version)fail('Ce document a changé. Actualisez.',409);const target=(await db.query('SELECT id FROM sst_records WHERE id=$1 AND archived_at IS NULL',[req.body.recordId])).rows[0];if(!target)fail('Dossier introuvable.',404);if(before.record_id===target.id)return;const duplicate=(await db.query('SELECT id FROM sst_documents WHERE record_id=$1 AND sha256=$2 AND archived_at IS NULL AND id<>$3',[target.id,before.sha256,before.id])).rows[0];if(duplicate)fail('Cette preuve existe déjà dans ce dossier.',409);const after=(await db.query('UPDATE sst_documents SET record_id=$2,version=version+1 WHERE id=$1 RETURNING id,record_id,name,sha256,version,archived_at',[before.id,target.id])).rows[0];await audit(db,req,'document.moved',before,after,before.record_id,before.id);await audit(db,req,'document.moved',before,after,target.id,before.id)});res.json({ok:true})}));
- app.post('/api/sst/documents/:id/archive',admin,origin,route(async(req,res)=>{if(!uuid(req.params.id)||typeof req.body?.archived!=='boolean')fail('Document invalide.');await tx(async db=>{const before=(await db.query('SELECT id,record_id,name,sha256,version,archived_at FROM sst_visible_documents WHERE id=$1',[req.params.id])).rows[0];if(!before)fail('Document introuvable.',404);if(before.version!==req.body.version)fail('Ce document a changé. Actualisez.',409);if(!req.body.archived){const other=(await db.query('SELECT id FROM sst_documents WHERE sha256=$1 AND record_id IS NOT DISTINCT FROM $2::uuid AND archived_at IS NULL AND id<>$3',[before.sha256,before.record_id,before.id])).rows[0];if(other)fail('Une copie active existe déjà pour ce dossier.',409)}await db.query('UPDATE sst_documents SET archived_at=CASE WHEN $1 THEN clock_timestamp() ELSE NULL END,version=version+1 WHERE id=$2',[req.body.archived,before.id]);await audit(db,req,req.body.archived?'document.archived':'document.restored',before,{...before,archived:req.body.archived},before.record_id,before.id)});res.json({ok:true})}));
+ app.post('/api/sst/documents/:id/move',access,origin,route(async(req,res)=>{if(!uuid(req.params.id)||!uuid(req.body?.recordId))fail('Dossier invalide.');await tx(async db=>{const before=(await db.query('SELECT id,record_id,name,sha256,version,archived_at FROM sst_visible_documents WHERE id=$1',[req.params.id])).rows[0];if(!before)fail('Document introuvable.',404);if(before.version!==req.body.version)fail('Ce document a changé. Actualisez.',409);const target=(await db.query('SELECT id FROM sst_records WHERE id=$1 AND archived_at IS NULL',[req.body.recordId])).rows[0];if(!target)fail('Dossier introuvable.',404);if(before.record_id===target.id)return;const duplicate=(await db.query('SELECT id FROM sst_documents WHERE record_id=$1 AND sha256=$2 AND archived_at IS NULL AND id<>$3',[target.id,before.sha256,before.id])).rows[0];if(duplicate)fail('Cette preuve existe déjà dans ce dossier.',409);const after=(await db.query('UPDATE sst_documents SET record_id=$2,version=version+1 WHERE id=$1 RETURNING id,record_id,name,sha256,version,archived_at',[before.id,target.id])).rows[0];await audit(db,req,'document.moved',before,after,before.record_id,before.id);await audit(db,req,'document.moved',before,after,target.id,before.id)});res.json({ok:true})}));
+ app.post('/api/sst/documents/:id/archive',access,origin,route(async(req,res)=>{if(!uuid(req.params.id)||typeof req.body?.archived!=='boolean')fail('Document invalide.');await tx(async db=>{const before=(await db.query('SELECT id,record_id,name,sha256,version,archived_at FROM sst_visible_documents WHERE id=$1',[req.params.id])).rows[0];if(!before)fail('Document introuvable.',404);if(before.version!==req.body.version)fail('Ce document a changé. Actualisez.',409);if(!req.body.archived){const other=(await db.query('SELECT id FROM sst_documents WHERE sha256=$1 AND record_id IS NOT DISTINCT FROM $2::uuid AND archived_at IS NULL AND id<>$3',[before.sha256,before.record_id,before.id])).rows[0];if(other)fail('Une copie active existe déjà pour ce dossier.',409)}await db.query('UPDATE sst_documents SET archived_at=CASE WHEN $1 THEN clock_timestamp() ELSE NULL END,version=version+1 WHERE id=$2',[req.body.archived,before.id]);await audit(db,req,req.body.archived?'document.archived':'document.restored',before,{...before,archived:req.body.archived},before.record_id,before.id)});res.json({ok:true})}));
  // Separate administrative export: no original file contents, no changes to records.
  app.get('/api/sst/audit-export',admin,route(async(_req,res)=>{
   const shared=employeeFiles?await employeeFiles.list():{records:[],documents:[]};
@@ -270,7 +271,7 @@ export async function installSST(app,pool,{identity}){
      owner:req=>JSON.stringify([req.sstIdentity.kind,req.sstIdentity.id??req.sstActor]),target:()=>path,
      options:()=>({}),save:(db,req,_access,bytes)=>save(db,req,bytes)});
  }
- return {directory:()=>sstDirectory(pool),admin,origin,route,installImport,registerEmployeeFiles:adapter=>{employeeFiles=adapter;}};
+ return {directory:()=>sstDirectory(pool),admin,access,origin,route,installImport,registerEmployeeFiles:adapter=>{employeeFiles=adapter;}};
 }
 
 
