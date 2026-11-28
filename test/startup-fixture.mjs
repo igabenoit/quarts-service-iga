@@ -35,7 +35,7 @@ class TestPool extends EventEmitter{
 pg.Pool=TestPool;
 await import('../start.js');
 
-process.on("message",async m=>{try{if(m.invitationMessages){
+process.on("message",async m=>{try{if(m.trainingMail){const {trainingPortal}=await import('../server.js');const messages=[];await trainingPortal.deliver({site:'https://portail.example.invalid',send:async(payload,id)=>messages.push({payload,id})});process.send({id:m.id,result:messages});return;}if(m.invitationMessages){
  if(typeof m.fail==='boolean')emailFailure=m.fail;
  process.send({id:m.id,result:invitationMessages.splice(0)});return;
 }if(m.onboardingMail){

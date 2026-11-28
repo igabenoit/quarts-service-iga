@@ -1,3 +1,4 @@
+import {installTrainingPortal} from './training-portal.js';
 import {attachDatabasePool} from '@vercel/functions';
 import {assertNewEmployeeIdentity} from './employee-identity.js';
 import {normalizeEmail} from './employee-contacts.js';
@@ -560,6 +561,7 @@ const sstService=await installSST(app,pool,{identity:req=>managerAccess.identity
 installSSTIntake(app,pool,sstService);
 await installInspectionGrid(app,pool,sstService);
 await installEquipmentTraining(app,pool,sstService);
+export const trainingPortal=await installTrainingPortal(app,pool,{identity:req=>managerAccess.identity(req),service:sstService});
 await installPreventionProgram(app,pool,sstService);
 let employeeVault;
 let onboardingReminders;
@@ -876,6 +878,7 @@ if(runsInWebProcess()) setInterval(()=>clearDocumentUploads().catch(error=>logEv
 if (preparation) await installScheduledWorkSchema(pool);
 export function runPeriodicTasks(executionId) {
   return runScheduledWork(pool,executionId,{
+    equipmentTraining:trainingPortal.tick,
     departures:departmentService.finishDueDepartures,
     photoUploads:()=>clearExpiredPhotoUploads(pool),
     documentUploads:clearDocumentUploads,
