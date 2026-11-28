@@ -35,5 +35,6 @@ test('les filtres du registre restent dans le registre; les fiches papier partic
  assert.match(root.innerHTML,/1<\/strong><span>Terminées/);
  root.innerHTML='REGISTRE';root.onchange({target:{dataset:{filter:'department'},value:'1',closest:()=>null}});assert.equal(root.innerHTML,'REGISTRE');
  vm.runInContext("status='completed';draw()",ctx);assert.match(root.innerHTML,/references\/pdf/);assert.match(root.innerHTML,/dossiers-employes#dossiers\/store:1/);
+ assert.doesNotMatch(root.innerHTML,/Aucune formation dans cette sélection/);
  vm.runInContext("status='planned';draw()",ctx);assert.match(root.innerHTML,/Autre machine/);assert.doesNotMatch(root.innerHTML,/references\/pdf/);
 });
