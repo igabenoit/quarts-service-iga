@@ -54,7 +54,7 @@ export function validateTrainingEntry(body,context){
   // A draft may contain planned dates. Check the chronology of the evidence at finalization.
   const formDate=value=>completed&&value?past(value):day(value,false);
   for(const k of ['explained','demonstrated','practiced','questions']){if(typeof b[k]!=='boolean')fail('Cochez les activités réalisées.');d[k]=b[k];}
-  Object.assign(d,{status:b.status,date:day(b.date,false),trainer:text(b.trainer||'','formateur',120,completed),content:text(b.content||'','contenu réellement enseigné',6000,completed),reference:text(b.reference||'','document ou méthode utilisé',1000,completed),version:text(b.version||'','version',100,false),procedureId:'',observationDate:formDate(b.observationDate),supervisor:text(b.supervisor||'','superviseur',120,false),points:[],note:text(b.note||'','notes',3000,false),immediate:text(b.immediate||'','mesure immédiate',3000,false),owner:text(b.owner||'','responsable',120,false),dueDate:day(b.dueDate,false),signatures,employeeDate:formDate(b.employeeDate),trainerDate:formDate(b.trainerDate)});
+  Object.assign(d,{status:b.status,date:day(b.date,false),trainer:text(b.trainer||'','formateur',120,completed),content:text(b.content||'','contenu réellement enseigné',6000,false),reference:text(b.reference||'','document ou méthode utilisé',1000,completed),version:text(b.version||'','version',100,false),procedureId:'',observationDate:formDate(b.observationDate),supervisor:text(b.supervisor||'','superviseur',120,false),points:[],note:text(b.note||'','notes',3000,false),immediate:text(b.immediate||'','mesure immédiate',3000,false),owner:text(b.owner||'','responsable',120,false),dueDate:day(b.dueDate,false),signatures,employeeDate:formDate(b.employeeDate),trainerDate:formDate(b.trainerDate)});
   if(simple){d.observationDate=d.date;d.supervisor=d.trainer;}
   if(completed&&d.date>localDay(new Date()))fail('Cette formation est prévue dans le futur. Enregistrez le brouillon et finalisez-le après la formation.');
   if(completed&&!d.date)fail('Indiquez la date réelle de formation.');
@@ -124,7 +124,7 @@ export function validateTrainingEntry(body,context){
  return {kind,data:d};
 }
 
-function kindDraftReason(prior,body,value){return prior.kind==='training_form'&&prior.data.status==='draft'?(text(body.correctionReason||'','motif de correction',2000,false)|| (value.data.status==='completed'?'Finalisation du brouillon':'Mise à jour du brouillon')):text(body.correctionReason,'motif de correction',2000);}
+export function kindDraftReason(prior,body,value){return prior.kind==='training_form'&&prior.data.status==='draft'?(text(body.correctionReason||'','motif de correction',2000,false)|| (value.data.status==='completed'?'Finalisation du brouillon':'Mise à jour du brouillon')):text(body.correctionReason,'motif de correction',2000);}
 
 export async function installEquipmentTraining(app,pool,service){
  const {access,origin,route,directory}=service;

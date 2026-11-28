@@ -40,7 +40,7 @@ for(const [name,change] of [
 ])test('fiche papier refuse : '+name,()=>{const f=fixture();change(f);assert.throws(()=>validateTrainingEntry(f.body,f.context));});
 
 test('HTTP : fiche papier finalisée, relecture, rejeu et brouillon remplacé',async()=>{
- const {liveAppFixture}=await import('./live-app-fixture.mjs');const f=await liveAppFixture();
+ const {liveAppFixture}=await import('./live-app-fixture.mjs');const f=await liveAppFixture({employeeVault:true});
  try{
   const login=await f.call('POST','/api/login',{body:{code:'audit-admin-test'}}),cookie=login.cookie,headers={Origin:f.base,'X-SST-Request':'1'};
   const call=(method,path,body)=>f.call(method,'/api/sst/'+path,{cookie,headers,body});
@@ -57,5 +57,12 @@ test('HTTP : fiche papier finalisée, relecture, rejeu et brouillon remplacé',a
   assert.equal((await call('POST','equipment-training/entries',body)).status,200);
   const register=(await call('GET','equipment-training')).body;assert.equal(trainingDraftGroups(register).length,0);assert.equal(register.entries.find(e=>e.id===draft.body.entry.id).data.status,'draft');
   const reference=await call('GET','training-portal/references/'+doc.id);assert.equal(reference.status,200);
+  const dossier=await f.call('GET','/api/employee-files/training?view=direction',{cookie});assert.equal(dossier.status,200);const row=dossier.body.rows.find(r=>r.employeeKey===worker.key);assert.equal(row.status,'Terminée');assert.equal(row.date,date);assert.equal(row.formId,result.body.entry.id);assert.equal(row.proofs[0].documentId,doc.id);
+  const employee=(await f.call('POST','/api/employee-portal/access',{body:{code:'992211'}})).cookie;assert.ok(employee);
+  const own=await f.call('GET','/api/employee-files/training?view=employe',{cookie:employee});assert.equal(own.status,200);assert.equal(own.body.rows.length,1);
+  const path='/api/employee-files/training/'+result.body.entry.id+'/documents/'+doc.id+'?view=employe';assert.equal((await f.call('GET',path,{cookie:employee})).status,200);assert.equal((await f.call('GET',path)).status,401);
+  assert.equal((await f.call('GET',path.replace(doc.id,randomUUID()),{cookie:employee})).status,404);
+  const detail=await f.call('GET','/api/employee-files/training/forms/'+result.body.entry.id+'?view=employe',{cookie:employee});assert.equal(detail.status,200);assert.equal(detail.body.data.paper.documentId,doc.id);
+
  }finally{await f.stop();}
 });

@@ -13,7 +13,7 @@ import {needsSchema} from './preview-schema.js';
 import {runsInWebProcess} from './scheduled-work.js';
 import {randomUUID,createHmac,timingSafeEqual} from 'node:crypto';
 import {isDeepStrictEqual} from 'node:util';
-import {validateTrainingEntry} from './equipment-training.js';
+import {validateTrainingEntry,kindDraftReason} from './equipment-training.js';
 import {normalizeEmail} from './employee-contacts.js';
 import {localDay,effective} from './public/equipment-training-model.js';
 
@@ -72,13 +72,13 @@ export async function installTrainingPortal(app,pool,{identity,service,readDossi
   const employees=dir.employees.filter(p=>p.departments.some(d=>allows(who,d))).map(({email,onboarding_new,...p})=>({...p,newWorker:onboarding_new}));
   const assignments=(await readAssignments()).filter(a=>allows(who,a.department_id)&&(who.kind==='admin'||dir.employees.some(p=>p.key===a.employee_key&&p.departments.includes(Number(a.department_id))))).map(a=>{
    const p=dir.employees.find(p=>p.key===a.employee_key),form=assignmentForm(all,a),inactive=!a.active||!ids.has(a.equipment_id)||!p?.active||!p.departments.includes(Number(a.department_id));
-   return {...a,status:inactive?'inactive':form?.data.status==='completed'?'completed':a.due<today()?'overdue':form?'progress':'assigned',formId:form?.id||null,token_until:undefined,generation:undefined};
+   return {...a,status:inactive?'inactive':form?.data.status==='completed'?'completed':form?.data.date>today()?'planned':a.due<today()?'overdue':form?'progress':'assigned',formId:form?.id||null,token_until:undefined,generation:undefined};
   });
   const guides=all.filter(e=>ids.has(e.equipment_id)&&['guide','procedure'].includes(e.kind));
   res.json({actor:who,employees,equipment,departments:dir.departments.filter(d=>allows(who,d.id)),assignments,guides,
    rules:(await pool.query('SELECT * FROM sst_training_rules ORDER BY task')).rows.filter(r=>allows(who,r.department_id)),
    mailReady:!!(site&&secret&&(send||process.env.RESEND_API_KEY)),
-   forms:effective(all).filter(e=>ids.has(e.equipment_id)&&e.kind==='training_form'&&e.data.employeeKeys.every(k=>employees.some(p=>p.key===k))).map(e=>({id:e.id,equipment_id:e.equipment_id,employeeKey:e.data.employeeKeys[0],task:e.data.tasks[0],status:e.data.status}))});
+   forms:effective(all).filter(e=>ids.has(e.equipment_id)&&e.kind==='training_form'&&e.data.employeeKeys.every(k=>employees.some(p=>p.key===k))).map(e=>({id:e.id,equipment_id:e.equipment_id,employeeKey:e.data.employeeKeys[0],task:e.data.tasks.join(' · '),status:e.data.status,date:e.data.date,paperDocumentId:e.data.paper?.documentId||null}))});
  }));
  app.post(base+'/rules',auth,origin,route(async(req,res)=>{
   if(req.trainingActor.kind!=='admin')fail('La direction configure les formations obligatoires.',403);
@@ -117,11 +117,12 @@ export async function installTrainingPortal(app,pool,{identity,service,readDossi
    if(duplicate){if(!isDeepStrictEqual(duplicate.data,v.data)||duplicate.equipment_id!==a.equipment_id)fail('Identifiant déjà utilisé.',409);await db.query('COMMIT');return res.json({entry:duplicate});}
    const prior=assignmentForm(c.entries,a);
    if((prior?.id||null)!==(b.supersedes||null))fail('Le formulaire a changé. Rechargez-le.',409);
-   if(prior){if(typeof b.correctionReason!=='string'||!b.correctionReason.trim())fail('Précisez le motif de la correction.');
+   const reason=prior?kindDraftReason(prior,b,v):'';
+   if(prior){
     const clean=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!['signatures','status','enteredBy',...(prior.data.status==='draft'?['date','observationDate','dueDate','employeeDate','trainerDate']:[])].includes(k)));
     if(!isDeepStrictEqual(clean(prior.data),clean(v.data)))for(const key of ['employee','trainer'])if(v.data.signatures[key].length&&isDeepStrictEqual(v.data.signatures[key],prior.data.signatures[key]))fail('Le contenu a changé : recueillez de nouvelles signatures.');
    }
-   const entry=(await db.query('INSERT INTO sst_training_entries(id,equipment_id,kind,data,actor,supersedes,correction_reason) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[b.id,a.equipment_id,v.kind,JSON.stringify(v.data),JSON.stringify(req.trainingActor),prior?.id||null,b.correctionReason||''])).rows[0];
+   const entry=(await db.query('INSERT INTO sst_training_entries(id,equipment_id,kind,data,actor,supersedes,correction_reason) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[b.id,a.equipment_id,v.kind,JSON.stringify(v.data),JSON.stringify(req.trainingActor),prior?.id||null,reason])).rows[0];
    await db.query('INSERT INTO sst_events(record_id,actor,action,after_value) VALUES($1,$2,$3,$4)',[a.equipment_id,req.trainingActor.name,'training_portal.saved',JSON.stringify({assignmentId:a.id,entryId:entry.id})]);
    await db.query('COMMIT');res.status(201).json({entry});
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}

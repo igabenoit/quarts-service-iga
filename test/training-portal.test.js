@@ -28,6 +28,7 @@ test('portail : attribution unique, accès par département, invitation, signatu
   assert.equal((await call('POST','/rules',rule)).status,200);
   state=(await call('GET','')).body;assert.equal(state.assignments.length,1);const a=state.assignments[0];assert.equal(a.employee_key,worker.key);assert.equal(a.status,'assigned');
   assert.equal(a.employee_email,'887801@example.invalid','uses the employee dossier email');
+  const pending=(await f.call('GET','/api/employee-files/training?view=gerant',{cookie:m})).body.rows;assert.equal(pending.length,1);assert.equal(pending[0].status,'À commencer');assert.equal(pending[0].formId,null);
   await f.query("UPDATE sst_training_assignments SET employee_email='',mail_error='old failure' WHERE id=$1",[a.id]);
   const repaired=(await call('GET','')).body.assignments;assert.equal(repaired.length,1);assert.equal(repaired[0].employee_email,'887801@example.invalid','backfills existing missing contacts');assert.equal(repaired[0].mail_error,'');
   assert.equal((await call('GET','')).body.assignments.length,1,'idempotent reconciliation');
@@ -48,19 +49,43 @@ test('portail : attribution unique, accès par département, invitation, signatu
   const employee=(method,path,body,t=token)=>f.call(method,'/api/training-invitation'+path,{headers:{...headers,'X-Training-Token':t},body});
   assert.equal((await employee('GET','')).status,200);assert.equal((await employee('GET','',undefined,token+'x')).status,401);
   assert.equal((await employee('POST','/sign',{version:randomUUID(),signature:[[[1,1],[2,2]]]})).status,409);
-  const data={...emptyTrainingForm(),formStyle:'checklist',guideRevision:guide.body.entry.id,procedureId:guide.body.entry.id,points:['1','2','3'].map(id=>({id,result:'ok'})),employeeKeys:[worker.key],tasks:['Utilisation','Nettoyage','Produit déplacé ou coincé'],enteredBy:'Test',date:day,trainer:'Formateur fictif',trainerDate:day,content:'Contenu fictif',reference:'Fiche fictive',signatures:{employee:[],trainer:[[[10,10],[200,200]]]}};
+  const data={...emptyTrainingForm(),formStyle:'checklist',guideRevision:guide.body.entry.id,procedureId:guide.body.entry.id,points:['1','2','3'].map(id=>({id,result:'ok'})),employeeKeys:[worker.key],tasks:['Utilisation','Nettoyage','Produit déplacé ou coincé'],enteredBy:'Test',date:day,trainer:'Formateur fictif',trainerDate:day,content:'',reference:'Fiche fictive',signatures:{employee:[],trainer:[[[10,10],[200,200]]]}};
   for(const task of ['Nettoyage','Produit déplacé ou coincé'])assert.equal((await call('POST','/rules',{...rule,task})).status,200);
   const form={id:randomUUID(),equipmentId,kind:'training_form',data};
   assert.equal((await call('POST','/assignments/'+a.id+'/form',{...form,data:{...data,employeeKeys:[outsider.key]}},m)).status,400);
+  const planned=await call('POST','/assignments/'+a.id+'/form',{...form,id:randomUUID(),data:{...data,date:'2099-01-01'}},m);assert.equal(planned.status,201,JSON.stringify(planned.body));
+  assert.ok((await call('GET','')).body.assignments.every(a=>a.status==='planned'));
+  assert.ok((await f.call('GET','/api/employee-files/training?view=gerant',{cookie:m})).body.rows.every(r=>r.status==='Planifiée'));
+  form.supersedes=planned.body.entry.id;
   const saved=await call('POST','/assignments/'+a.id+'/form',form,m);assert.equal(saved.status,201,JSON.stringify(saved.body));
   assert.equal((await call('POST','/assignments/'+a.id+'/form',form,m)).status,200,'retry reuses saved version');
+  const dossier=async cookie=>f.call('GET','/api/employee-files/training?view=gerant',{cookie});
+  let dossierRows=(await dossier(m)).body.rows;assert.equal(dossierRows.filter(r=>r.employeeKey===worker.key).length,3);assert.ok(dossierRows.every(r=>r.status==='Brouillon'));
+  assert.equal((await dossier(o)).body.rows.length,0);
   const signed=await employee('POST','/sign',{version:saved.body.entry.id,signature:[[[20,20],[250,250]]]});assert.equal(signed.status,200,JSON.stringify(signed.body));
   state=(await call('GET','')).body;assert.equal(state.assignments.length,3);assert.ok(state.assignments.every(a=>a.status==='completed'),'une signature finalise les trois volets de la même fiche');assert.equal(new Set(state.assignments.map(a=>a.formId)).size,1);
   await f.query("UPDATE sst_training_assignments SET due=current_date-1,next_mail_at=now()-interval '1 minute'");assert.equal((await mail()).length,0,'completed forms stop reminders');
+  dossierRows=(await dossier(m)).body.rows;assert.ok(dossierRows.every(r=>r.status==='Terminée'&&r.date===day));
+  assert.equal((await f.call('GET','/api/employee-files/training/forms/'+dossierRows[0].formId+'?view=gerant',{cookie:o})).status,404);
+  const readback=(await f.call('GET','/api/employee-files/training/forms/'+dossierRows[0].formId+'?view=gerant',{cookie:m})).body;assert.equal(readback.department,dept.name);assert.equal(readback.guides[0].data.documentId,documentId);
+  const reference='/api/employee-files/training/'+readback.entryId+'/documents/'+documentId+'?view=gerant';assert.equal((await f.call('GET',reference,{cookie:m})).status,200);assert.equal((await f.call('GET',reference,{cookie:o})).status,404);
+
+
   assert.equal((await employee('POST','/sign',{version:saved.body.entry.id,signature:[[[20,20],[250,250]]]})).status,409);
   await call('POST','/assignments/'+a.id+'/contact',{email:'replacement@example.invalid'},m);assert.equal((await employee('GET','')).status,401,'renewing contact revokes old link');
+  await f.query('INSERT INTO schedule_store_memberships(person_id,department_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[Number(worker.key.split(':')[1]),other.id]);
+  assert.equal((await call('GET','')).body.assignments.length,3,'two departments do not duplicate existing equipment assignments');
+  await f.query('UPDATE schedule_store_people SET active=false WHERE id=$1',[Number(worker.key.split(':')[1])]);
+  assert.ok((await call('GET','')).body.assignments.every(a=>a.status==='inactive'));assert.equal((await mail()).length,0,'departure stops reminders');
+  assert.ok((await f.call('GET','/api/employee-files/training?view=direction',{cookie:admin})).body.rows.every(r=>r.status==='Terminée'),'direction keeps completed history after departure');
+  const historicalKeys=[manager.key],historicalTasks=['Utilisation'];
+  for(const [kind,extra] of [['assignment',{active:true,replacement:false,reason:'Historique fictif'}],['session',{procedureId:guide.body.entry.id,trainer:'Formateur historique',content:'Formation historique fictive',attendance:[{employeeKey:manager.key,status:'confirmed',confirmedBy:'Formateur historique'}]}]]){const r=await f.call('POST','/api/sst/equipment-training/entries',{cookie:admin,headers,body:{id:randomUUID(),equipmentId,kind,data:{employeeKeys:historicalKeys,tasks:historicalTasks,enteredBy:'Audit',date:day,...extra}}});assert.equal(r.status,201,JSON.stringify(r.body));}
+  const historical=(await f.call('GET','/api/employee-files/training?view=direction',{cookie:admin})).body.rows.find(r=>r.employeeKey===manager.key);assert.equal(historical.status,'Donnée');assert.equal(historical.date,day);assert.equal(historical.formId,null,'a recorded session is not a signed form');
+  await add('Nouvel employé via dossier',dept,'887804');
+  const immediate=(await f.call('GET','/api/employee-files/training?view=direction',{cookie:admin})).body.rows;assert.equal(immediate.filter(r=>r.employeeKey!==worker.key&&r.status==='À commencer').length,3,'opening the employee dossier reconciles assignments without waiting for SST or the timer');
+  await f.query('UPDATE schedule_store_people SET active=true WHERE id=$1',[Number(worker.key.split(':')[1])]);
   await f.query('DELETE FROM schedule_store_memberships WHERE person_id=$1',[Number(worker.key.split(':')[1])]);
   assert.equal((await call('GET','/assignments/'+a.id,undefined,m)).status,409);
-  assert.equal((await call('GET','',undefined,m)).body.assignments.length,0,'old department loses access to contact and assignment');
+  assert.equal((await call('GET','',undefined,m)).body.assignments.filter(a=>a.employee_key===worker.key).length,0,'old department loses access to contact and assignment');
  }finally{await f.close();}
 });
