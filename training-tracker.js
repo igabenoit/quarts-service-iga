@@ -1,3 +1,4 @@
+import {withDelivery} from './mail-delivery.js';
 import {installCampusTraining,campusLink,campusItems,campusMailHistory} from './campus-training.js';
 import {randomUUID} from 'node:crypto';
 import {installDocumentUploads} from './document-uploads.js';
@@ -31,7 +32,7 @@ export async function trainingMailSettings(pool,sourcePool){
  const [departments,stored]=await Promise.all([sourcePool.query('SELECT id,recipient,active FROM schedule_leave_departments'),pool.query('SELECT * FROM training_settings')]);
  return departments.rows.filter(d=>d.active).map(d=>{
   const saved=stored.rows.find(s=>Number(s.department_id)===Number(d.id)),email=normalizeEmail(d.recipient),directoryRecipients=email?[email]:[],custom=saved?.recipients?.length>0;
-  return {department_id:d.id,version:saved?.version||0,recipients:custom?saved.recipients:directoryRecipients,directoryRecipients,inherited:!custom,reminders:saved?saved.reminders:directoryRecipients.length>0};
+  return {department_id:d.id,version:saved?.version||0,recipients:custom?saved.recipients:directoryRecipients,directoryRecipients,inherited:!custom,reminders:false};
  });
 }
 function mailPayload(department,plans,recipients,subject){return {from:tuacSender(),to:recipients,subject:subject+' — '+department,text:'Bonjour,\n\n'+plans.map(p=>{const n=progress(p);return p.employee_name+' — '+p.title+' : '+n.done+'/'+n.total+' terminées. Échéance : '+p.due_date;}).join('\n')+'\n\nConsulter les fiches et mettre à jour les formations :\nhttps://quartservice.igabenoit.com/formations\n\nConnectez-vous avec votre accès de gérant habituel.\n\nIGA Famille Benoit'};}
@@ -49,7 +50,8 @@ export async function installTrainingTracker(app,{pool,sourcePool,auth,origin,wr
   const plans=(await pool.query('SELECT *,due_date::text AS due_date FROM training_plans ORDER BY training_plans.due_date,employee_name')).rows.filter(p=>ids.includes(Number(p.department_id))&&(a.admin||employees.some(e=>e.key===p.employee_key&&e.departments.map(Number).includes(Number(p.department_id)))));
   const lists=(await pool.query('SELECT * FROM training_lists ORDER BY title')).rows.filter(p=>ids.includes(Number(p.department_id)));
   const settings=(await trainingMailSettings(pool,sourcePool)).filter(p=>ids.includes(Number(p.department_id)));
-  const mail=(await pool.query('SELECT id,department_id,status,created_at,sent_at,payload->\'to\' AS recipients,payload->>\'subject\' AS subject FROM training_mail ORDER BY created_at DESC LIMIT 200')).rows.filter(p=>ids.includes(Number(p.department_id))).slice(0,30);
+  const mail=(await pool.query("SELECT id,department_id,status,created_at,sent_at,provider_id,CASE WHEN dedupe LIKE 'campus-test:%' THEN 'test' WHEN dedupe LIKE 'campus:%' THEN 'employee' ELSE 'manager' END AS kind,payload->'to' AS recipients,payload->>'subject' AS subject FROM training_mail ORDER BY created_at DESC LIMIT 200")).rows.filter(p=>ids.includes(Number(p.department_id))).slice(0,30);
+  for(let i=0;i<Math.min(mail.length,3);i++)mail[i]=await withDelivery(mail[i]);
   res.json({canManage:a.admin,departments:deps,employees,lists,plans:plans.map(p=>({...p,progress:progress(p)})),settings,mail});
  }));
  app.get(base+'/references/:department',auth,wrap(async(req,res)=>{admin(req.ef);res.json({documents:await references(Number(req.params.department))});}));
@@ -67,7 +69,7 @@ export async function installTrainingTracker(app,{pool,sourcePool,auth,origin,wr
    const created=[],skipped=[];for(const e of selected){const id=randomUUID(),items=campusItems(list.items,dir,e,list.department_id).map(i=>({...i,status:'todo',completedDate:'',trainer:'',note:''}));const r=await db.query('INSERT INTO training_plans(id,employee_key,employee_name,department_id,list_id,title,items,due_date) VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT(employee_key,list_id) DO NOTHING RETURNING *,due_date::text AS due_date',[id,e.key,e.name,list.department_id,list.id,list.title,json(items),due]);if(!r.rows.length){skipped.push(e.name);continue;}created.push(r.rows[0]);await audit(db,a,'assigned',{listId:list.id,listVersion:list.version,dueDate:due},id);}
    let queued=false;if(b.notify&&created.length){const settings=(await trainingMailSettings(db,sourcePool)).find(s=>Number(s.department_id)===Number(list.department_id));if(!settings?.recipients?.length)fail('Configurez le courriel du gérant ou décochez l’envoi.');if(!process.env.RESEND_API_KEY)fail('Le service courriel est indisponible.',503);const payload=mailPayload(dir.departments.find(d=>Number(d.id)===Number(list.department_id)).name,created,settings.recipients,'Formations à suivre');await db.query('INSERT INTO training_mail(id,dedupe,department_id,payload) VALUES($1,$2,$3,$4)',[randomUUID(),'assignment:'+created[0].id,list.department_id,json(payload)]);queued=true;}return {assigned:created.length,skipped,queued};});res.json(result);
  }));
- app.get(base+'/plans/:id',auth,wrap(async(req,res)=>{const p=await plan(req.ef,req.params.id);res.json({plan:p,mail:await campusMailHistory(pool,p.id),files:(await pool.query('SELECT id,item_id,name,created_at FROM training_files WHERE plan_id=$1 ORDER BY created_at',[p.id])).rows,history:(await pool.query('SELECT action,actor,data,created_at FROM training_events WHERE plan_id=$1 ORDER BY id DESC LIMIT 100',[p.id])).rows});}));
+ app.get(base+'/plans/:id',auth,wrap(async(req,res)=>{const p=await plan(req.ef,req.params.id);res.json({plan:p,mail:await campusMailHistory(pool,p.id,{includeTests:true}),files:(await pool.query('SELECT id,item_id,name,created_at FROM training_files WHERE plan_id=$1 ORDER BY created_at',[p.id])).rows,history:(await pool.query('SELECT action,actor,data,created_at FROM training_events WHERE plan_id=$1 ORDER BY id DESC LIMIT 100',[p.id])).rows});}));
  app.post(base+'/plans/:id',auth,origin,wrap(async(req,res)=>{
   const b=req.body||{};await transaction(async db=>{const p=await plan(req.ef,req.params.id,db);if(p.version!==b.version)fail('Un autre utilisateur a modifié ce parcours. Actualisez avant de continuer.',409);
    if(b.itemId){const item=p.items.find(i=>i.id===b.itemId);if(!item||!['todo','doing','done'].includes(b.status))fail('Formation ou statut invalide.');const completed=b.status==='done'?date(b.completedDate):null;if(b.status==='done'&&(!completed||completed>today()||!txt(b.trainer)))fail('Indiquez la date réelle (non future) et la personne ayant donné la formation.');Object.assign(item,{status:b.status,completedDate:completed||'',trainer:txt(b.trainer),note:txt(b.note,2000)});}
@@ -90,13 +92,13 @@ export async function installTrainingTracker(app,{pool,sourcePool,auth,origin,wr
 export async function sendTrainingMail(pool,sourcePool,{fetchImpl=fetch,env=process.env}={}){
  if(!pool||!env.RESEND_API_KEY)return;
  // One digest per department and ISO week. No real mail is created without configured recipients.
- const settings=(await trainingMailSettings(pool,sourcePool)).filter(s=>s.reminders);
+ const settings=[]; // Envois manuels uniquement; aucun rappel créé par le worker.
  for(const s of settings){if(!s.recipients.length)continue;const plans=(await pool.query("SELECT *,due_date::text AS due_date,to_char(clock_timestamp() AT TIME ZONE 'America/Toronto','IYYY-IW') AS week FROM training_plans WHERE department_id=$1 AND due_date<(clock_timestamp() AT TIME ZONE 'America/Toronto')::date AND EXISTS(SELECT 1 FROM jsonb_array_elements(items) i WHERE i->>'status'<>'done')",[s.department_id])).rows;if(!plans.length)continue;
   const {sstDirectory}=await import('./sst.js');const dir=await sstDirectory(sourcePool),active=plans.filter(p=>dir.employees.some(e=>e.key===p.employee_key&&e.active&&e.departments.map(Number).includes(Number(s.department_id))));if(!active.length)continue;
   const payload=mailPayload(dir.departments.find(d=>Number(d.id)===Number(s.department_id))?.name||'Département',active,[...new Set([...s.recipients,'igabenoit@gmail.com'])],'Rappel — formations en retard');await pool.query('INSERT INTO training_mail(id,dedupe,department_id,payload) VALUES($1,$2,$3,$4) ON CONFLICT(dedupe) DO NOTHING',[randomUUID(),'overdue:'+s.department_id+':'+plans[0].week,s.department_id,json(payload)]);
  }
  await pool.query("UPDATE training_mail SET status='review' WHERE status IN ('pending','sending') AND started_at<clock_timestamp()-interval '20 hours'");
- const jobs=(await pool.query("SELECT id FROM training_mail WHERE status IN ('pending','sending') AND (last_at IS NULL OR last_at<clock_timestamp()-interval '2 minutes') ORDER BY created_at LIMIT 10")).rows;
+ const jobs=(await pool.query("SELECT id FROM training_mail WHERE dedupe NOT LIKE 'overdue:%' AND status IN ('pending','sending') AND (last_at IS NULL OR last_at<clock_timestamp()-interval '2 minutes') ORDER BY created_at LIMIT 10")).rows;
  let failures=0;for(const j of jobs){const row=(await pool.query("UPDATE training_mail SET status='sending',started_at=COALESCE(started_at,clock_timestamp()),last_at=clock_timestamp() WHERE id=$1 AND status IN ('pending','sending') AND (last_at IS NULL OR last_at<clock_timestamp()-interval '2 minutes') RETURNING payload",[j.id])).rows[0];if(!row)continue;try{const response=await fetchImpl('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(20000),headers:{Authorization:'Bearer '+env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':'training-'+j.id},body:json(row.payload)});const result=await response.json();if(!response.ok||!result.id)throw Error('provider');await pool.query("UPDATE training_mail SET status='sent',sent_at=clock_timestamp(),provider_id=$2 WHERE id=$1",[j.id,result.id]);}catch{failures++;}}
  if(failures)throw Error('Courriels de formation non confirmés : '+failures);
 }

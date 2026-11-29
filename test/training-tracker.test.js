@@ -51,7 +51,7 @@ test('training: scoped assignments, snapshot lists, stale edits, proof, mail ret
   const id=randomUUID();assert.equal((await call('/notify',{requestId:id,departmentId:8},'manager')).status,200);assert.equal((await call('/notify',{requestId:id,departmentId:8},'manager')).status,200);assert.equal((await call('/notify',{requestId:id,departmentId:8},'other')).status,403);
   await assert.rejects(sendTrainingMail(pool,sourcePool,{fetchImpl:async()=>({ok:true,json:async()=>({})})}));
   await db.query("UPDATE training_mail SET last_at=clock_timestamp()-interval '3 minutes' WHERE status='sending'");await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,2);
-  await call('/plans/'+p.id,{version:2,itemId:p.items[0].id,status:'doing'},'manager');await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,3);assert.ok(payloads[2].to.includes('igabenoit@gmail.com'));await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,3);
+  await call('/plans/'+p.id,{version:2,itemId:p.items[0].id,status:'doing'},'manager');await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,2);await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,2);
   const campusList=await (await call('/lists',{departmentId:8,title:'Campus fictif',items:[{title:'Formation obligatoire fictive',platform:'campus'}]})).json();
   assert.equal((await call('/lists',{departmentId:8,title:'Lien individuel interdit',items:[{title:'Test',platform:'campus',url:'https://sobeys.csod.com/ui/training/app/targetUser/123/trainingID/456'}]})).status,400);
   assert.equal((await call('/assign',{listId:campusList.id,employeeKeys:['store:1'],dueDate:'2027-01-10'})).status,200);
@@ -94,7 +94,7 @@ test('training recipients follow the department directory and preserve explicit 
  let email='first@example.invalid',stored=[];
  const source={query:async()=>({rows:[{id:8,recipient:email,active:true},{id:9,recipient:'',active:true},{id:10,recipient:'inactive@example.invalid',active:false}]})};
  const pool={query:async()=>({rows:stored})};
- let result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,[email]);assert.equal(result[0].reminders,true);assert.equal(result[0].inherited,true);assert.equal(result[1].reminders,false);assert.equal(result.length,2);
+ let result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,[email]);assert.equal(result[0].reminders,false);assert.equal(result[0].inherited,true);assert.equal(result[1].reminders,false);assert.equal(result.length,2);
  email='changed@example.invalid';assert.deepEqual((await trainingMailSettings(pool,source))[0].recipients,[email]);
  stored=[{department_id:8,version:2,recipients:['custom@example.invalid'],reminders:false}];result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,['custom@example.invalid']);assert.equal(result[0].inherited,false);assert.equal(result[0].reminders,false);
  stored[0].recipients=[];result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,[email]);assert.equal(result[0].reminders,false);

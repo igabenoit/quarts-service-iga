@@ -1,3 +1,4 @@
+import {withDelivery} from '../mail-delivery.js';
 import {signedPersonalInformation,personalFields} from './personal-information.js';
 import {personalAnswers} from '../public/personal-information-schema.js';
 import {blankEthics,ethicsKeys,signedEthics} from './ethics.js';
@@ -33,7 +34,7 @@ export async function installOnboarding(app,{pool,sourcePool,auth,origin,wrap,tr
  if(!process.env.VERCEL)await pool.query(`CREATE TABLE IF NOT EXISTS onboarding_cases(employee_key text PRIMARY KEY ${trial?"CHECK(employee_key='trial:unique')":''}, nonce text, token_hash text UNIQUE, generation integer NOT NULL DEFAULT 0, invited_at timestamptz, activity timestamptz, due date, reminder_at timestamptz, reminded boolean DEFAULT false, completed_at timestamptz, notified boolean DEFAULT false, employee_email text, manager_email text);
  CREATE TABLE IF NOT EXISTS onboarding_docs(employee_key text REFERENCES onboarding_cases, kind text, draft jsonb DEFAULT '{}', version integer DEFAULT 0, original_id uuid REFERENCES employee_file_originals, PRIMARY KEY(employee_key,kind));
  ALTER TABLE onboarding_docs ADD COLUMN IF NOT EXISTS invited boolean NOT NULL DEFAULT true`);
- const drain=!synthetic && process.env.RESEND_API_KEY && process.env.SESSION_SECRET ? ()=>sendPending(pool,{trial}) : undefined;
+ const drain=undefined; // Accueil : envois exclusivement sur demande explicite.
  if(runsInWebProcess() && drain){
   const timer=setInterval(()=>drain().catch(()=>{}),60000);timer.unref();
  }
@@ -64,6 +65,7 @@ export async function installOnboarding(app,{pool,sourcePool,auth,origin,wrap,tr
   await pool.query('INSERT INTO onboarding_cases(employee_key) VALUES($1) ON CONFLICT DO NOTHING',[e.key]);
   const row=(await pool.query('SELECT invited_at,activity,due::text,completed_at,employee_email,manager_email,generation,token_hash IS NOT NULL AS active FROM onboarding_cases WHERE employee_key=$1',[e.key])).rows[0];
   const deliveryHistory=event?(await pool.query("SELECT created_at,data->>'status' AS status,data->>'email' AS email,data->>'generation' AS generation,data->>'providerMessageId' AS provider_message_id,data->>'confirmedAt' AS confirmed_at FROM employee_file_events WHERE action='onboarding.delivery' AND data->>'employeeKey'=$1 ORDER BY id DESC LIMIT 10",[e.key])).rows:[];
+  if(deliveryHistory[0])deliveryHistory[0]=await withDelivery(deliveryHistory[0]);
   const lastDelivery=deliveryHistory.find(d=>d.generation===String(row.generation)&&d.email===row.employee_email)||null;
   const suggestedEmployeeEmail=!trial&&e.personId?(await sourcePool.query("SELECT COALESCE(NULLIF(c.email,''),p.email,'') AS email FROM schedule_store_people p LEFT JOIN schedule_employee_contacts c ON c.employee_id=p.service_employee_id WHERE p.id=$1",[e.personId])).rows[0]?.email||'':'';
   res.json({eligible:true,canInvite,blockingReason,...(trial?{trialPolicy:trial.policy,policyId:trial.policyId,employeeEmail:trial.employeeEmail,managerEmail:trial.managerEmail}:{}),...row,suggestedEmployeeEmail,emailReady:!synthetic&&invitationEmailReady(),lastDelivery,deliveryHistory,defaultDocuments:trial?onboardingDefaults.filter(k=>k!=='cheque'):onboardingDefaults,documents:await docs(pool,e.key,content(req.ef,e,'medical'),content(req.ef,e,'payroll',{onboardingKind:'cheque'})),catalog:Object.fromEntries(Object.entries(catalog).map(([k,v])=>[k,v.title]))});
