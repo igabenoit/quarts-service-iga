@@ -117,7 +117,7 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
  const templates=async(db=pool)=>(await db.query('SELECT * FROM employee_file_templates ORDER BY created_at DESC')).rows;
  const latest=rows=>rows.filter(t=>!rows.some(n=>n.family_id===t.family_id&&n.version>t.version));
  const applies=(t,e)=>(!t.departments.length||intersects(t.departments,e.departments))&&(!t.jobs.length||t.jobs.some(j=>j.toLocaleLowerCase('fr-CA')===(e.jobTitle||'').toLocaleLowerCase('fr-CA')));
- const publicEmployee=e=>({key:e.key,name:e.name,active:e.active,departments:e.departments,jobTitle:e.jobTitle,source:e.source,matriculeStatus:e.issue||'Rapproché par matricule',issue:e.issue});
+ const publicEmployee=e=>({key:e.key,name:e.name,active:e.active,removedFromList:!!e.removedFromList,departments:e.departments,jobTitle:e.jobTitle,source:e.source,matriculeStatus:e.issue||'Rapproché par matricule',issue:e.issue});
  async function assignment(a,id,dir,db=pool,needsContent=true){if(!uuid(id))fail('Document inaccessible.',404);const row=(await db.query('SELECT a.*,a.due_date::text AS due_date,t.title,t.category,t.body,t.fields,t.family_id,t.version AS template_version FROM employee_file_assignments a JOIN employee_file_templates t ON t.id=a.template_id WHERE a.id=$1',[id])).rows[0];if(!row)fail('Document inaccessible.',404);const e=person(a,dir,row.employee_key);if(a.view==='sst'&&row.category!=='sst'||needsContent&&!content(a,e,row.category))fail('Seul le statut de cette pièce est accessible.',403);return {row,e};}
  async function originals(id,db=pool){return (await db.query('SELECT l.id AS link_id,l.reason,l.created_at AS linked_at,o.id,o.name,o.mime,o.size,o.sha256,o.provenance,o.document_date::text AS document_date,o.signature_kind,o.actor,o.created_at,o.sst_document_id FROM employee_file_links l JOIN employee_file_originals o ON o.id=l.original_id WHERE l.assignment_id=$1 ORDER BY l.created_at,l.id',[id])).rows;}
  async function state(a){
@@ -132,6 +132,8 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
    }
   }
   if(!pool)return {receivedDocuments,storage:storageStatus,view:a.view,views:a.views,identity:a.audit,canManage:a.admin&&a.view==='direction',invitationsEnabled:false,sensitiveCollectionEnabled:false,policyVersion:null,policyAcknowledged:true,employees:employees.map(publicEmployee),departments:dir.departments.filter(d=>a.admin||employees.some(e=>e.departments.includes(d.id))),assignments:[],missing:[],templates:[],exceptions:a.view==='direction'?employees.filter(e=>e.issue).map(publicEmployee):[]};
+  const removals=(await pool.query("SELECT DISTINCT ON (data->>'employeeKey') data->>'employeeKey' AS key,action FROM employee_file_events WHERE action IN ('employee.list.removed','employee.list.restored') AND data->>'employeeKey'=ANY($1::text[]) ORDER BY data->>'employeeKey',id DESC",[employees.map(e=>e.key)])).rows;
+  for(const row of removals){const employee=byKey.get(row.key);if(employee)employee.removedFromList=row.action==='employee.list.removed';}
   const allTemplates=await templates(),rows=(await pool.query('SELECT a.id,a.employee_key,a.template_id,a.workflow,a.due_date,a.status,a.version FROM employee_file_assignments a ORDER BY a.created_at DESC')).rows;
   const assignments=rows.filter(r=>byKey.has(r.employee_key)).flatMap(r=>{const t=allTemplates.find(t=>t.id===r.template_id),e=byKey.get(r.employee_key);if(a.view==='sst'&&t.category!=='sst')return [];const access=content(a,e,t.category);return [{...r,title:access?t.title:LABELS[t.category],category:t.category,access,template_id:access?r.template_id:null,due_date:day(r.due_date)}];});
   const selectedTemplates=latest(allTemplates).filter(t=>employees.some(e=>templateAllowed(a,t,e))||a.admin&&a.view==='direction').map(t=>({...t,actor:undefined}));
@@ -161,6 +163,14 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
   }
   return {receivedDocuments,onboarding,storage:storageStatus,view:a.view,views:a.views,identity:a.audit,canManage:a.admin&&a.view==='direction',invitationsEnabled:false,sensitiveCollectionEnabled:false,policyVersion:policy?.id||null,policyAcknowledged,employees:employees.map(publicEmployee),departments:deps,assignments,missing,templates:selectedTemplates,exceptions:a.view==='direction'?employees.filter(e=>e.issue).map(publicEmployee):[]};
  }
+ app.post(BASE+'/employees/:key/list-visibility',auth,origin,wrap(async(req,res)=>{
+  manage(req.ef);if(!pool)fail('Stockage des dossiers indisponible.',503);
+  const employee=person(req.ef,await directory(),req.params.key),body=req.body||{};
+  if(typeof body.removed!=='boolean'||body.confirmed!==true)fail('Confirmez le retrait ou la restauration.');
+  if(body.removed&&employee.active)fail('Seul un employé inactif peut être supprimé de la liste.',409);
+  await event(pool,req.ef,body.removed?'employee.list.removed':'employee.list.restored',{employeeKey:employee.key});
+  res.json({ok:true,removed:body.removed});
+ }));
  app.post(BASE+'/direction-signature',auth,origin,wrap(async(req,res)=>{
   manage(req.ef);
   await saveDirectionSignature(req.body?.strokes,req.ef.audit);

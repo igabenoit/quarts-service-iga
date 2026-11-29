@@ -39,7 +39,7 @@ test('dossiers employés : parcours réel, permissions, originaux et confidentia
  for(const p of persons)must(await f.call('POST','/api/departments/people',{cookie:admin,body:{name:p.name,group:'regular',active:true,departments:[p.dep],availability:{},employeeCode:p.code}}));
  let state=must(await a('GET','state'));for(const p of persons)p.key=state.employees.find(e=>e.name===p.name).key;
  const [alice,bob,manager,missing]=persons;
- const aliceCookie=(await f.call('POST','/api/employee-portal/access',{body:{code:alice.code}})).cookie,bobCookie=(await f.call('POST','/api/employee-portal/access',{body:{code:bob.code}})).cookie;
+ let aliceCookie=(await f.call('POST','/api/employee-portal/access',{body:{code:alice.code}})).cookie,bobCookie=(await f.call('POST','/api/employee-portal/access',{body:{code:bob.code}})).cookie;
  const accounts=must(await f.call('POST','/api/manager-accounts',{cookie:admin,headers,body:{name:manager.name,login:'employee.files.test',password:'Password-test-only-123',departments:[bakery.id],personId:Number(manager.key.split(':')[1]),active:true}}));
  const accountId=Number(accounts.accounts.find(x=>x.name===manager.name).id),managerCookie=(await f.call('POST','/api/manager-login',{body:{login:'employee.files.test',password:'Password-test-only-123'}})).cookie;
  const m=(method,path,body)=>call(managerCookie,'gerant',method,path,body),e=(method,path,body)=>call(aliceCookie,'employe',method,path,body);
@@ -167,6 +167,21 @@ test('dossiers employés : parcours réel, permissions, originaux et confidentia
   const body={title:'Incident FICTIF',discovered:'2026-11-07',information:'Aucune donnée réelle',circumstances:'Test isolé',assessment:'Simulation',measures:'Aucune action réelle',risk:'À évaluer'};
   const first=must(await a('POST','privacy-incidents',body),201);must(await a('POST','privacy-incidents',{...body,risk:'Non',supersedes:first.id,reason:'Évaluation fictive complétée'}),201);
   const reg=must(await a('GET','privacy-incidents'));assert.equal(reg.incidents.length,1);assert.equal(reg.history.length,2);assert.equal((await m('GET','privacy-incidents')).status,403);
+ });
+ await t.test('retrait réversible : direction seulement, inactif obligatoire et originaux conservés',async()=>{
+  const path='employees/'+encodeURIComponent(alice.key)+'/list-visibility';
+  assert.equal((await a('POST',path,{removed:true,confirmed:true})).status,409);
+  assert.equal((await m('POST',path,{removed:true,confirmed:true})).status,403);
+  await f.query('UPDATE schedule_store_people SET active=false WHERE id=$1',[Number(alice.key.split(':')[1])]);
+  const before=must(await a('GET','assignments/'+aliceGeneral.id)).originals.map(o=>o.id);
+  assert.equal((await a('POST',path,{removed:true})).status,400);
+  must(await a('POST',path,{removed:true,confirmed:true}));
+  assert.equal(must(await a('GET','state')).employees.find(e=>e.key===alice.key).removedFromList,true);
+  assert.deepEqual(must(await a('GET','assignments/'+aliceGeneral.id)).originals.map(o=>o.id),before);
+  must(await a('POST',path,{removed:false,confirmed:true}));
+  assert.equal(must(await a('GET','state')).employees.find(e=>e.key===alice.key).removedFromList,false);
+  await f.query('UPDATE schedule_store_people SET active=true WHERE id=$1',[Number(alice.key.split(':')[1])]);
+  aliceCookie=(await f.call('POST','/api/employee-portal/access',{body:{code:alice.code}})).cookie;
  });
  await t.test('redémarrage : brouillons, originaux et restrictions persistants',async()=>{
   await f.stop();await f.start();assert.equal(must(await e('GET','assignments/'+aliceGeneral.id)).originals[0].id,originalId);assert.equal((await m('GET','assignments/'+aliceRH.id)).status,403);
