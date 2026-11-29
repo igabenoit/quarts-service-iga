@@ -30,7 +30,7 @@ const date=v=>{if(!v)return null;if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const day=v=>v?new Date(v).toISOString().slice(0,10):null;
 const intersects=(a,b)=>a.some(x=>b.includes(Number(x)));
-const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Impossible de traiter le dossier. Réessayez sans fermer votre brouillon.'});}};
+const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){if(!e.status)console.error(JSON.stringify({event:'employee_files_error',code:e.code||e.name,at:String(e.stack||'').split('\n').slice(1,3)}));res.status(e.status||500).json({error:e.status?e.message:'Impossible de traiter le dossier. Réessayez sans fermer votre brouillon.'});}};
 
 export const privacyBaseline={
   "status": "EFVP révisée le 14 novembre 2026 — constats techniques des 13 et 14 novembre; décisions organisationnelles et contractuelles restant à consigner.",
@@ -169,7 +169,7 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
  app.get(BASE+'/go-service/:key',auth,wrap(async(req,res)=>{
   const e=person(req.ef,await directory(),req.params.key);
   if(!content(req.ef,e,'general'))fail('Formation inaccessible.',403);
-  res.json(await goService.read(e));
+  res.json(await goService.read(e,{manager:req.ef.view!=='employe',canSend:req.ef.admin&&req.ef.view==='direction'}));
  }));
  installEmployeeAttachments(app,{pool,auth,origin,wrap,transaction,directory,person,saveOriginal,event});
  installScheduleEmail(app,{pool,sourcePool,auth,origin,wrap,transaction,directory});
