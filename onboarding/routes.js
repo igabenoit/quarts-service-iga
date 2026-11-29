@@ -44,9 +44,9 @@ export async function installOnboarding(app,{pool,sourcePool,auth,origin,wrap,tr
   const table=kind==='service'?'schedule_employees':'schedule_store_people';
   return (await sourcePool.query('SELECT onboarding_new FROM '+table+' WHERE id=$1',[id])).rows[0]?.onboarding_new===true || !!(await pool.query('SELECT 1 FROM onboarding_cases WHERE employee_key=$1',[key])).rowCount;
  }
- async function manager(req){
+ async function manager(req,sstForm=false){
   const e=person(req.ef,await directory(),req.query.key);
-  if(!['direction','gerant'].includes(req.ef.view)||!content(req.ef,e,'rh'))fail(403,'Accès RH requis.');
+  if(!['direction','gerant'].includes(req.ef.view)||!content(req.ef,e,sstForm?'sst':'rh'))fail(403,sstForm?'Accès SST requis.':'Accès RH requis.');
   return e;
  }
  const docs=async(db,key,allowedMedical=true,allowedPayroll=true)=>(await db.query("SELECT kind,version,original_id,invited,draft FROM onboarding_docs WHERE employee_key=$1 ORDER BY CASE kind WHEN 'renseignements' THEN -1 WHEN 'tuac' THEN 0 WHEN 'retraite' THEN 1 WHEN 'urgence' THEN 2 ELSE 3 END,kind",[key])).rows.map(d=>{
@@ -178,7 +178,7 @@ export async function installOnboarding(app,{pool,sourcePool,auth,origin,wrap,tr
    }
  }
  app.post(base+'/sur-place/:action',auth,origin,wrap(async(req,res)=>{
-  const e=await manager(req),kind=req.body.kind,action=req.params.action;
+  const e=await manager(req,['sst','sst_general'].includes(req.body.kind)),kind=req.body.kind,action=req.params.action;
   if(kind==='cheque')fail(400,'L’employé transmet son spécimen depuis son lien personnel.');
   if(['retraite','tuac'].includes(kind)&&req.ef.view!=='direction')fail(403,'Section réservée à la direction.');
   const blockingReason=onboardingBlockReason(e);
