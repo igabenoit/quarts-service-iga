@@ -2,12 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import vm from 'node:vm';
 import {readFile} from 'node:fs/promises';
+import {createPanelLoadQueue} from '../public/panel-load-queue.js';
 
 const employeeSource=(await readFile(new URL('../public/employee-files.js',import.meta.url),'utf8')).replace(/^import .*;$/gm,'').replace(/^await load\(\);$/m,'');
 function employeeFixture(){
  const nodes=new Map(),listeners={};
  const node=id=>{if(!nodes.has(id))nodes.set(id,{textContent:'',addEventListener(){},open:false});return nodes.get(id);};
- const ctx={URLSearchParams,location:{search:'',hash:''},document:{querySelector:node},window:{addEventListener:(event,fn)=>listeners[event]=fn},fetch:null};
+ const ctx={URLSearchParams,createPanelLoadQueue,location:{search:'',hash:''},document:{querySelector:node},window:{addEventListener:(event,fn)=>listeners[event]=fn},fetch:null};
  vm.createContext(ctx);vm.runInContext(employeeSource,ctx);return {ctx,run:s=>vm.runInContext(s,ctx),node};
 }
 test('navigation : une réponse de la section précédente ne remplace pas le nouvel écran',async()=>{
