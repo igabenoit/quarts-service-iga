@@ -544,7 +544,12 @@ app.post("/api/weeks/:weekStart/generate", requireManager, sameOrigin, async (re
 });
 
 startupPhase('schema_leave');
-const leaveAccess=await installLeave(app,pool,{requireManager,sameOrigin,employeeIdentity:req=>employeePortal.identity(req)});
+const leaveAccess=await installLeave(app,pool,{requireManager,sameOrigin,employeeIdentity:req=>employeePortal.identity(req),readDossierEmails:async keys=>{
+  if(!employeeVault?.pool)throw Error('Coffre indisponible');
+  return (await employeeVault.pool.query(`SELECT employee_key,employee_email AS email,'case' AS source,invited_at AS received_at FROM onboarding_cases WHERE employee_key=ANY($1::text[]) AND employee_email IS NOT NULL
+    UNION ALL SELECT employee_key,draft->>'email' AS email,'personal' AS source,NULL::timestamptz AS received_at FROM onboarding_docs
+    WHERE employee_key=ANY($1::text[]) AND kind='renseignements' AND (original_id IS NOT NULL OR draft->'_workflow'->>'employeeOriginalId' IS NOT NULL)`,[keys])).rows;
+}});
 startupPhase('schema_departments');
 const departmentService=await installDepartmentSchedules(app,pool,{requireManager,sameOrigin,requireStaff:leaveAccess.requireStaff});
 if (runsInWebProcess()){

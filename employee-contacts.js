@@ -21,7 +21,7 @@ export function buildContactDirectory(employees,requests,preferences=[]){
   const unmatched=new Map(),excluded=new Set(),received=new Map();
   for(const r of requests.filter(r=>!r.is_test)){
     const email=normalizeEmail(r.email),alias=aliases.get(groupKey(r));
-    let id=r.employee_id||r.contact_employee_id||(alias?.size===1?[...alias][0]:null),source=id?'Demande reliée':'Nom correspondant';
+    let id=r.employee_id||r.contact_employee_id||(alias?.size===1?[...alias][0]:null),source=r.contact_source||(id?'Demande reliée':'Nom correspondant');
     if(!id&&r.department_code==='service'){
       const matches=byName.get(nameKey(r.employee_name))||[];
       if(matches.length===1)id=matches[0].id;
@@ -58,9 +58,21 @@ export function buildContactDirectory(employees,requests,preferences=[]){
     summary:{total:rows.length,withEmail:rows.filter(r=>r.status==='ready').length,missing:rows.filter(r=>r.status==='missing').length,review:rows.filter(r=>r.status==='review').length,unmatched:unmatched.size,uniqueEmails:counts.size,excluded:excluded.size}};
 }
 
-export async function loadContactDirectory(pool){
+export function dossierContactRecords(employees,dossiers=[]){
+  const byKey=new Map();
+  for(const e of employees){byKey.set('service:'+e.id,e);if(e.person_id)byKey.set('store:'+e.person_id,e);}
+  return dossiers.flatMap(d=>{
+    const e=byKey.get(d.employee_key),email=normalizeEmail(d.email);
+    if(!e||!email)return [];
+    return [{id:`dossier-${d.employee_key}-${d.source}`,employee_id:e.id,employee_name:e.name,email,
+      department_code:'service',department_name:'Service',is_test:false,submitted_at:d.received_at||null,
+      contact_source:d.source==='personal'?'Formulaire d’embauche signé':'Dossier d’embauche'}];
+  });
+}
+
+export async function loadContactDirectory(pool,{readDossierEmails}={}){
   const [employees,requests,preferences,availability]=await Promise.all([
-    pool.query('SELECT id,name,role,active,departed_at FROM schedule_employees'),
+    pool.query('SELECT e.id,e.name,e.role,e.active,e.departed_at,p.id AS person_id,p.email FROM schedule_employees e LEFT JOIN schedule_store_people p ON p.service_employee_id=e.id'),
     pool.query(`SELECT r.id,r.employee_id,r.employee_name,r.email,r.submitted_at,r.department_id,r.department_name,r.is_test,
       d.code AS department_code,l.employee_id AS contact_employee_id FROM schedule_leave_requests r
       LEFT JOIN schedule_leave_departments d ON d.id=r.department_id LEFT JOIN schedule_leave_contact_links l ON l.request_id=r.id WHERE r.is_test=FALSE`),
@@ -68,10 +80,16 @@ export async function loadContactDirectory(pool){
     pool.query(`SELECT 'disponibilite-'||r.id::text AS id,r.employee_id,r.employee_name,r.email,r.submitted_at,r.department_id,FALSE AS is_test,r.department_name,d.code AS department_code
       FROM schedule_availability_requests r LEFT JOIN schedule_leave_departments d ON d.id=r.department_id WHERE r.is_test=FALSE`)
   ]);
-  return buildContactDirectory(employees.rows,[...requests.rows,...availability.rows],preferences.rows);
+  let dossiers=[],sourceWarning='';
+  if(readDossierEmails)try{
+    const keys=employees.rows.flatMap(e=>['service:'+e.id,...(e.person_id?['store:'+e.person_id]:[])]);
+    dossiers=await readDossierEmails(keys);
+  }catch{sourceWarning='Les courriels des dossiers d’embauche sont temporairement indisponibles. La liste peut être incomplète.';}
+  const profiles=employees.rows.filter(e=>normalizeEmail(e.email)).map(e=>({id:'fiche-'+e.id,employee_id:e.id,employee_name:e.name,email:e.email,department_code:'service',department_name:'Service',is_test:false,submitted_at:null,contact_source:'Fiche employé'}));
+  return {...buildContactDirectory(employees.rows,[...requests.rows,...availability.rows,...profiles,...dossierContactRecords(employees.rows,dossiers)],preferences.rows),sourceWarning};
 }
 
-export async function installContacts(app,pool,{requireManager,sameOrigin}){
+export async function installContacts(app,pool,{requireManager,sameOrigin,readDossierEmails}){
   if (needsSchema(pool)) await pool.query(`CREATE TABLE IF NOT EXISTS schedule_employee_contacts (
     employee_id BIGINT PRIMARY KEY REFERENCES schedule_employees(id) ON DELETE CASCADE,
     email TEXT NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
@@ -81,7 +99,7 @@ export async function installContacts(app,pool,{requireManager,sameOrigin}){
   );`);
   app.get('/api/employee-contacts',requireManager,async(_req,res)=>{
     res.set('Cache-Control','no-store');
-    try{res.json({...await loadContactDirectory(pool),updatedAt:new Date().toISOString()});}
+    try{res.json({...await loadContactDirectory(pool,{readDossierEmails}),updatedAt:new Date().toISOString()});}
     catch{res.status(500).json({error:'Impossible de charger les courriels.'});}
   });
   app.put('/api/employee-contacts/:id',requireManager,sameOrigin,async(req,res)=>{
