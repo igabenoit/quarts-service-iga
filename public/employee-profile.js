@@ -15,6 +15,9 @@ export function mountEmployeeProfile(root,key,view,{receivedDocuments=[],signedP
  }
  header.after(nav);root.append(...Object.values(panels));
  for(const child of children){const section=child.dataset.profileSection||'documents';panels[section].append(child);}
+ const onboarding=root.querySelector('#onboardingPanel'),completed=root.querySelector('#completedDocuments');
+ if(onboarding)panels.documents.prepend(onboarding);
+ if(completed){completed.open=false;panels.documents.append(completed);}
  const mailIntro=document.createElement('p');mailIntro.className='muted';mailIntro.textContent='Choisissez chaque envoi. Les tests et les courriels aux employés restent distincts; la livraison est vérifiée auprès du fournisseur.';panels.courriels.prepend(mailIntro);
  const welcome=document.createElement('section'),campus=document.createElement('section');welcome.className=campus.className='panel';welcome.innerHTML='<h3>Documents d’embauche</h3><p>Le suivi sera disponible après le chargement des documents.</p>';campus.innerHTML='<h3>Go Service</h3><p>Le suivi sera disponible après le chargement des formations.</p>';
  if(view==='direction')panels.courriels.prepend(welcome);
