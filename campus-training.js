@@ -1,3 +1,4 @@
+import {withDelivery} from './mail-delivery.js';
 import {campusEmailHtml} from './campus-email-html.js';
 import {normalizeEmail} from './employee-contacts.js';
 import {tuacSender} from './tuac-reminders.js';
@@ -42,8 +43,9 @@ export async function campusEmployeeEmail(db,sourcePool,employee){
  const contact=employee.personId?(await sourcePool.query("SELECT COALESCE(NULLIF(c.email,''),p.email,'') AS email FROM schedule_store_people p LEFT JOIN schedule_employee_contacts c ON c.employee_id=p.service_employee_id WHERE p.id=$1",[employee.personId])).rows[0]:null;
  return normalizeEmail(contact?.email);
 }
-export async function campusMailHistory(db,planId){
- return (await db.query("SELECT m.id,m.status,m.created_at,m.sent_at,m.payload->'to' AS recipients FROM training_mail m JOIN training_events e ON e.data->>'mailId'=m.id::text WHERE e.plan_id=$1 AND e.action='campus.email.queued' ORDER BY m.created_at DESC LIMIT 20",[planId])).rows;
+export async function campusMailHistory(db,planId,{includeTests=false}={}){
+ const rows=(await db.query("SELECT m.id,m.status,m.created_at,m.sent_at,m.provider_id,CASE WHEN e.action='campus.test.queued' THEN 'test' ELSE 'employee' END AS kind,m.payload->'to' AS recipients FROM training_mail m JOIN training_events e ON e.data->>'mailId'=m.id::text WHERE e.plan_id=$1 AND (e.action='campus.email.queued' OR ($2 AND e.action='campus.test.queued')) ORDER BY m.created_at DESC LIMIT 20",[planId,includeTests])).rows;
+ const result=[];for(const row of rows){result.push(result.length<2?await withDelivery(row):row);}return result;
 }
 export function installCampusTraining(app,{base,pool,sourcePool,auth,origin,wrap,transaction,directory,plan,audit}){
  const owner=a=>{if(!a.admin||a.view!=='direction')fail('La direction doit confirmer la réinitialisation et envoyer les accès.',403);};
