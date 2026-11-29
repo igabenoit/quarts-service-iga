@@ -36,6 +36,9 @@ export async function campusEmployeeEmail(db,sourcePool,employee){
  const contact=employee.personId?(await sourcePool.query("SELECT COALESCE(NULLIF(c.email,''),p.email,'') AS email FROM schedule_store_people p LEFT JOIN schedule_employee_contacts c ON c.employee_id=p.service_employee_id WHERE p.id=$1",[employee.personId])).rows[0]:null;
  return normalizeEmail(contact?.email);
 }
+export async function campusMailHistory(db,planId){
+ return (await db.query("SELECT m.id,m.status,m.created_at,m.sent_at,m.payload->'to' AS recipients FROM training_mail m JOIN training_events e ON e.data->>'mailId'=m.id::text WHERE e.plan_id=$1 AND e.action='campus.email.queued' ORDER BY m.created_at DESC LIMIT 20",[planId])).rows;
+}
 export function installCampusTraining(app,{base,pool,sourcePool,auth,origin,wrap,transaction,directory,plan,audit}){
  const owner=a=>{if(!a.admin||a.view!=='direction')fail('La direction doit confirmer la réinitialisation et envoyer les accès.',403);};
  async function preview(req,db=pool){

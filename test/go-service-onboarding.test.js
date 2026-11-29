@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {liveAppFixture} from './live-app-fixture.mjs';
 import {goServiceHTML} from '../public/go-service-panel.js';
+import {campusMailStatusHTML} from '../public/campus-mail-status.js';
+import {randomUUID} from 'node:crypto';
 
 test('GO Service obligatoire : attribution, ancien parcours conservé, guide, lien employé et accès limités',{timeout:120000},async()=>{
  const f=await liveAppFixture({employeeVault:true});
@@ -27,7 +29,7 @@ test('GO Service obligatoire : attribution, ancien parcours conservé, guide, li
   const first=must(await admin('GET','go-service/'+key));
   assert.equal(first.required,true);assert.equal(first.complete,false);assert.equal(first.matriculePending,true);assert.equal(first.rows.length,1);assert.equal(first.rows[0].title,'Formation GO Service');
   assert.match(goServiceHTML(first),/OBLIGATOIRE/);assert.match(goServiceHTML(first),/Comment me connecter/);assert.doesNotMatch(goServiceHTML(first),/Suivi, accès/);
-  assert.match(goServiceHTML(first,{manager:true}),/parcours=/);
+  assert.match(goServiceHTML(first,{manager:true}),/action=courriel/);assert.match(goServiceHTML(first,{manager:true}),/Aucun envoi enregistré/);assert.doesNotMatch(goServiceHTML(first),/Envoyer la procédure/);
   for(const result of await Promise.all([admin('GET','state'),admin('GET','go-service/'+key),admin('GET','state')]))must(result);
   const after=must(await admin('GET','formations'));assert.equal(after.plans.filter(p=>p.employee_key===key).length,1);assert.equal(after.plans.filter(p=>p.employee_key===oldKey).length,1);
   assert.deepEqual(must(await admin('GET','formations/plans/'+oldPlan.id)),before,'aucune modification du parcours terminé ni de son historique');
@@ -50,6 +52,13 @@ test('GO Service obligatoire : attribution, ancien parcours conservé, guide, li
   welcome=must(await employee());assert.equal(welcome.goService.complete,true);
   must(await admin('POST','onboarding/revoke?key='+key+'&view=direction',{}));must(await employee(),404);
   assert.equal((await f.query('SELECT count(*)::int AS n FROM training_mail',[],{vault:true})).rows[0].n,0,'aucun courriel déclenché par la consultation ou l’attribution automatique');
+  for(const [planId,action,status] of [[p.id,'campus.email.queued','sent'],[p.id,'campus.test.queued','pending'],[oldPlan.id,'campus.email.queued','review']]){
+   const mailId=randomUUID();await f.query("INSERT INTO training_mail(id,dedupe,department_id,payload,status,sent_at) VALUES($1,$2,$3,$4,$5,CASE WHEN $5='sent' THEN clock_timestamp() END)",[mailId,'fictitious:'+mailId,dep.id,JSON.stringify({to:['employee@example.invalid'],password:'SECRET-NEVER-IN-STATUS'}),status],{vault:true});
+   await f.query('INSERT INTO training_events(plan_id,action,actor,data) VALUES($1,$2,$3,$4)',[planId,action,JSON.stringify({name:'Test fictif'}),JSON.stringify({mailId})],{vault:true});
+  }
+  const mailPlan=must(await admin('GET','formations/plans/'+p.id));assert.equal(mailPlan.mail.length,1);assert.equal(mailPlan.mail[0].status,'sent');assert.doesNotMatch(JSON.stringify(mailPlan.mail),/SECRET/);
+  const mailCard=must(await admin('GET','go-service/'+key));assert.equal(mailCard.rows[0].mail.status,'sent');assert.match(goServiceHTML(mailCard,{manager:true}),/Envoi confirmé/);assert.doesNotMatch(JSON.stringify(mailCard),/SECRET|employee@example/);
+  assert.match(campusMailStatusHTML({status:'pending',created_at:'2026-11-29T12:00:00Z'}),/En attente d’envoi/);assert.doesNotMatch(campusMailStatusHTML({status:'pending'}),/Envoi confirmé/);
   const guide=must(await f.call('GET','/campus-guide/go-service.html'));assert.match(guide,/Évaluation|évaluation finale/);assert.match(guide,/sobeys.csod.com/);
   await f.stop();await f.start();const adminAgain=(await f.call('POST','/api/login',{body:{code:'audit-admin-test'}})).cookie;
   assert.equal(must(await f.call('GET','/api/employee-files/go-service/'+key,{cookie:adminAgain})).complete,true);

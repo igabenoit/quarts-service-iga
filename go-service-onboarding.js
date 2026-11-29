@@ -1,5 +1,5 @@
 import {createHash,randomUUID} from 'node:crypto';
-import {campusItems,isGoService} from './campus-training.js';
+import {campusItems,isGoService,campusMailHistory} from './campus-training.js';
 
 const stableId=value=>{const h=createHash('sha256').update(value).digest('hex');return `${h.slice(0,8)}-${h.slice(8,12)}-5${h.slice(13,16)}-a${h.slice(17,20)}-${h.slice(20,32)}`;};
 const json=JSON.stringify;
@@ -28,7 +28,7 @@ export function createGoServiceOnboarding({pool,sourcePool,directory,transaction
   const rows=plans.flatMap(p=>p.items.filter(isGoService).map(i=>({planId:p.id,itemId:i.id,departmentId:Number(p.department_id),title:i.title,status:i.status,completedDate:i.completedDate||'',dueDate:p.due_date,guideUrl:'/campus-guide/go-service.html'+(/Rayon du Service/i.test(i.title)?'?rayon=service':''),url:'https://sobeys.csod.com/'})));
   return {required:required||rows.length>0,rows,complete:rows.length>0&&rows.every(i=>i.status==='done'),matriculePending:!/^\d{6}$/.test(employee.matricule||'')};
  }
- async function read(employee){const dir=await directory();return transaction(db=>summary(db,employee,dir));}
+ async function read(employee,{manager=false,canSend=false}={}){const dir=await directory();return await transaction(async db=>{const result=await summary(db,employee,dir);if(manager&&result){result.canSendCampus=canSend;for(const row of result.rows){const last=(await campusMailHistory(db,row.planId))[0];row.mail=last?{status:last.status,created_at:last.created_at,sent_at:last.sent_at}:null;}}return result;});}
  async function sync(employees,dir){
   if(!pool)return;
   const hires=(await sourcePool.query("SELECT 'store:'||id AS key FROM schedule_store_people WHERE onboarding_new AND service_employee_id IS NULL UNION ALL SELECT 'service:'||id FROM schedule_employees WHERE onboarding_new")).rows;
