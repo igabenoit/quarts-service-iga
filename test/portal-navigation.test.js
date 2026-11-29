@@ -11,6 +11,10 @@ function employeeFixture(){
  const ctx={URLSearchParams,createPanelLoadQueue,location:{search:'',hash:''},document:{querySelector:node},window:{addEventListener:(event,fn)=>listeners[event]=fn},fetch:null};
  vm.createContext(ctx);vm.runInContext(employeeSource,ctx);return {ctx,run:s=>vm.runInContext(s,ctx),node};
 }
+test('attribution en groupe : sans modèle publié, aucun formulaire ni destinataire',()=>{
+ const f=employeeFixture();f.run("state={employees:[],templates:[{published:false}],canManage:true};campaign()");
+ const html=f.node('#content').innerHTML;assert.match(html,/Envoi massif/);assert.match(html,/Aucun modèle publié/);assert.doesNotMatch(html,/<form|name="people"/);assert.match(html,/#formulaires/);
+});
 test('navigation : une réponse de la section précédente ne remplace pas le nouvel écran',async()=>{
  const f=employeeFixture();let finish;
  f.ctx.fetch=()=>new Promise(resolve=>finish=resolve);
