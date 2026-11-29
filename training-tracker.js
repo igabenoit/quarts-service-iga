@@ -34,7 +34,7 @@ export async function trainingMailSettings(pool,sourcePool){
   return {department_id:d.id,version:saved?.version||0,recipients:custom?saved.recipients:directoryRecipients,directoryRecipients,inherited:!custom,reminders:saved?saved.reminders:directoryRecipients.length>0};
  });
 }
-function mailPayload(department,plans,recipients,subject){return {from:tuacSender(),to:recipients,subject:subject+' — '+department,text:'Bonjour,\n\n'+plans.map(p=>{const n=progress(p);return p.employee_name+' — '+p.title+' : '+n.done+'/'+n.total+' terminées. Échéance : '+p.due_date;}).join('\n')+'\n\nConsulter les fiches et mettre à jour les formations :\nhttps://quartservice.igabenoit.com/formations\n\nConnectez-vous avec votre accès de gérant habituel.\n\nIGA Famille Benoit 300-425'};}
+function mailPayload(department,plans,recipients,subject){return {from:tuacSender(),to:recipients,subject:subject+' — '+department,text:'Bonjour,\n\n'+plans.map(p=>{const n=progress(p);return p.employee_name+' — '+p.title+' : '+n.done+'/'+n.total+' terminées. Échéance : '+p.due_date;}).join('\n')+'\n\nConsulter les fiches et mettre à jour les formations :\nhttps://quartservice.igabenoit.com/formations\n\nConnectez-vous avec votre accès de gérant habituel.\n\nIGA Famille Benoit'};}
 
 export async function installTrainingTracker(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,date}){
  if(pool&&!process.env.VERCEL)await pool.query(trainingSchemaSQL+trainingPrivateSQL);

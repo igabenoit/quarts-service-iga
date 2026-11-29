@@ -28,7 +28,7 @@ export function campusLink(value){
  return url.href;
 }
 export function campusEmailPayload(p,login,items,email){
- return {html:campusEmailHtml({employeeName:p.employee_name,login,dueDate:p.due_date,items,steps:campusInstructions(items),goService:items.find(isGoService)}),from:tuacSender(),to:[email],subject:'Campus Alimentor — vos accès et formations',text:`Bonjour ${p.employee_name},\n\nVoici vos accès à Campus Alimentor de Sobeys.\n\nConnexion : https://sobeys.csod.com/\nIdentifiant : ${login}\nMot de passe : Campus2027\n\nFormations à suivre avant le ${p.due_date} :\n${items.map(i=>'• '+i.title+'\n'+campusLink(i.url)).join('\n\n')}\n\nCOMMENT ACCÉDER À VOTRE FORMATION\n\n${campusInstructions(items).map((step,index)=>(index+1)+'. '+step).join('\n\n')}\n\nIGA Famille Benoit 300-425`};
+ return {html:campusEmailHtml({employeeName:p.employee_name,login,dueDate:p.due_date,items,steps:campusInstructions(items),goService:items.find(isGoService)}),from:tuacSender(),to:[email],subject:'Campus Alimentor — vos accès et formations',text:`Bonjour ${p.employee_name},\n\nVoici vos accès à Campus Alimentor de Sobeys.\n\nConnexion : https://sobeys.csod.com/\nIdentifiant : ${login}\nMot de passe : Campus2027\n\nFormations à suivre avant le ${p.due_date} :\n${items.map(i=>'• '+i.title+'\n'+campusLink(i.url)).join('\n\n')}\n\nCOMMENT ACCÉDER À VOTRE FORMATION\n\n${campusInstructions(items).map((step,index)=>(index+1)+'. '+step).join('\n\n')}\n\nIGA Famille Benoit`};
 }
 export async function campusEmployeeEmail(db,sourcePool,employee){
  const dossier=(await db.query('SELECT employee_email FROM onboarding_cases WHERE employee_key=$1',[employee.key])).rows[0];
