@@ -51,6 +51,8 @@ test('PostgreSQL : file transactionnelle, décision, annulation avant envoi, rep
   const savedKey=process.env.RESEND_API_KEY;process.env.RESEND_API_KEY='';
   try{
     await installCoreSchema(pool);
+    // Minimal personnel profile schema used by the contact directory's real SQL join.
+    await pool.query("CREATE TABLE schedule_store_people(id BIGSERIAL PRIMARY KEY,service_employee_id BIGINT UNIQUE,name TEXT NOT NULL,email TEXT NOT NULL DEFAULT '')");
     const routes=new Map(),app={use(){}};
     for(const verb of ['get','put','post','patch'])app[verb]=(path,...handlers)=>routes.set(verb+' '+path,handlers);
     const manager=()=>{},origin=()=>{},interval=globalThis.setInterval;
@@ -148,6 +150,12 @@ test('PostgreSQL : file transactionnelle, décision, annulation avant envoi, rep
       const before=(await pool.query('SELECT employee_id,status,version FROM schedule_leave_requests WHERE id=9')).rows[0];assert.equal(before.employee_id,null);assert.equal(before.status,'pending');assert.equal(before.version,1);
       const conflicting=response();await routes.get('post /api/employee-contacts/link').at(-1)({body:{employeeId:2,requestIds:[1]}},conflicting);assert.equal(conflicting.code,400);
       const contacts=await loadContactDirectory(pool);assert.equal(contacts.employees.find(e=>e.id===1).email,'chosen@example.com');assert.equal(contacts.received.some(r=>r.requestIds.includes('6')),false);
+      await pool.query("INSERT INTO schedule_store_people(service_employee_id,name,email) VALUES(1,'Camille','profile@example.com'),(2,'Autre','other@example.com')");
+      const profiles=await loadContactDirectory(pool);
+      assert.equal(profiles.employees.find(e=>e.id===1).email,'chosen@example.com');
+      assert.ok(profiles.employees.find(e=>e.id===1).addresses.some(a=>a.email==='profile@example.com'));
+      assert.ok(profiles.employees.find(e=>e.id===2).addresses.some(a=>a.email==='other@example.com'));
+      assert.equal(profiles.employees.find(e=>e.id===2).status,'review');
       await pool.query('UPDATE schedule_employees SET active=FALSE WHERE id=1');
       const inactive=response();await routes.get('put /api/employee-contacts/:id').at(-1)({params:{id:1},body:{email:'chosen@example.com'}},inactive);assert.equal(inactive.code,404);
       const active=await loadContactDirectory(pool);assert.equal(active.summary.total,1);assert.equal(active.emails.includes('chosen@example.com'),false);

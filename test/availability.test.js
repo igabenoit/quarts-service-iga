@@ -71,6 +71,8 @@ test('PostgreSQL : demandes, approbation future, délai, conflits conservés, an
  const previousKey=process.env.RESEND_API_KEY;process.env.RESEND_API_KEY='';
  try{
   await installCoreSchema(pool);
+  // The contact directory also reads personnel profiles, installed by the department module in production.
+  await pool.query("CREATE TABLE schedule_store_people(id BIGSERIAL PRIMARY KEY,service_employee_id BIGINT UNIQUE,name TEXT NOT NULL,email TEXT NOT NULL DEFAULT '')");
   const routes=new Map(),app={use(){}};for(const verb of ['get','post','put','patch'])app[verb]=(path,...handlers)=>routes.set(verb+' '+path,handlers);
   const manager=()=>{},origin=()=>{},interval=globalThis.setInterval;globalThis.setInterval=()=>({unref(){}});
   try{await installLeave(app,pool,{requireManager:manager,sameOrigin:origin,hasStaffAccess:()=>false});}finally{globalThis.setInterval=interval;}
