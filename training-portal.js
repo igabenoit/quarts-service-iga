@@ -8,7 +8,8 @@ export const trainingPortalSchemaSQL=`CREATE TABLE IF NOT EXISTS sst_training_ru
  assigned_at TIMESTAMPTZ NOT NULL DEFAULT now(),due DATE NOT NULL,employee_email TEXT NOT NULL DEFAULT '',
  generation INTEGER NOT NULL DEFAULT 1,token_until TIMESTAMPTZ,mail_sequence INTEGER NOT NULL DEFAULT 0,
  next_mail_at TIMESTAMPTZ NOT NULL DEFAULT now(),last_mail_at TIMESTAMPTZ,mail_error TEXT NOT NULL DEFAULT '',
- UNIQUE(rule_id,employee_key));`;
+ UNIQUE(rule_id,employee_key));
+ ALTER TABLE sst_training_assignments ADD COLUMN IF NOT EXISTS manual_mail_requested BOOLEAN NOT NULL DEFAULT false;`;
 import {needsSchema} from './preview-schema.js';
 import {runsInWebProcess} from './scheduled-work.js';
 import {randomUUID,createHmac,timingSafeEqual} from 'node:crypto';
@@ -128,8 +129,9 @@ export async function installTrainingPortal(app,pool,{identity,service,readDossi
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}
  }));
  app.post(base+'/assignments/:id/contact',auth,origin,route(async(req,res)=>{
+  if(req.body.sendNow!==true)fail('Confirmez l’envoi manuel de cette formation.');
   const {a}=await getAssignment(req.params.id,req.trainingActor),email=normalizeEmail(req.body.email);if(!email)fail('Adresse courriel invalide.');
-  await pool.query('UPDATE sst_training_assignments SET employee_email=$2,generation=generation+1,token_until=NULL,next_mail_at=now(),mail_sequence=0 WHERE id=$1',[a.id,email]);
+  await pool.query('UPDATE sst_training_assignments SET employee_email=$2,generation=generation+1,token_until=NULL,next_mail_at=now(),mail_sequence=0,manual_mail_requested=true WHERE id=$1',[a.id,email]);
   res.json({ok:true});
  }));
  // Tokens only expose a single employee's assigned training, never the store register.
@@ -159,14 +161,14 @@ export async function installTrainingPortal(app,pool,{identity,service,readDossi
   const dir=await directory(),equipment=await available();
   const db=await pool.connect();try{await db.query('BEGIN');
    const rows=(await db.query(`SELECT a.*,a.due::text AS due,r.equipment_id,r.department_id,r.task,r.manager_email,r.reminder_days,r.active FROM sst_training_assignments a JOIN sst_training_rules r ON r.id=a.rule_id
-    WHERE r.active AND a.employee_email<>'' AND a.next_mail_at<=now() ORDER BY a.next_mail_at LIMIT 20 FOR UPDATE OF a SKIP LOCKED`)).rows;
+    WHERE r.active AND a.manual_mail_requested AND a.employee_email<>'' AND a.next_mail_at<=now() ORDER BY a.next_mail_at LIMIT 20 FOR UPDATE OF a SKIP LOCKED`)).rows;
    const entries=await readEntries(db);
-   for(const a of rows){const p=dir.employees.find(p=>p.key===a.employee_key);if(!p?.active||!p.departments.includes(Number(a.department_id))||!equipment.some(e=>e.id===a.equipment_id)||assignmentForm(entries,a)?.data.status==='completed'){await db.query("UPDATE sst_training_assignments SET next_mail_at=now()+interval '1 day' WHERE id=$1",[a.id]);continue;}
+   for(const a of rows){const p=dir.employees.find(p=>p.key===a.employee_key);if(!p?.active||!p.departments.includes(Number(a.department_id))||!equipment.some(e=>e.id===a.equipment_id)||assignmentForm(entries,a)?.data.status==='completed'){await db.query("UPDATE sst_training_assignments SET manual_mail_requested=false WHERE id=$1",[a.id]);continue;}
     const token=tokenFor(a,secret),root=new URL(siteUrl).origin,link=root+'/formation-sst.html#'+token;
-    const payload={from:process.env.RESEND_FROM_EMAIL||process.env.RESEND_FROM||process.env.EMAIL_FROM,to:[a.employee_email],subject:a.mail_sequence?'Rappel : formation SST à compléter':'Votre formation SST',text:'Une formation vous est attribuée. Échéance : '+a.due+'. Consultez votre fiche : '+link+'\nLa formation pratique se réalise avec votre formateur.'};
+    const payload={from:process.env.RESEND_FROM_EMAIL||process.env.RESEND_FROM||process.env.EMAIL_FROM,to:[a.employee_email],subject:'Votre formation SST',text:'Une formation vous est attribuée. Échéance : '+a.due+'. Consultez votre fiche : '+link+'\nLa formation pratique se réalise avec votre formateur.'};
     try{const sendOne=async(payload,id)=>{if(sender)return sender(payload,id);const r=await fetch('https://api.resend.com/emails',{method:'POST',signal:AbortSignal.timeout(10000),headers:{Authorization:'Bearer '+process.env.RESEND_API_KEY,'Content-Type':'application/json','Idempotency-Key':id},body:JSON.stringify(payload)});if(!r.ok)throw Error('Courriel non livré');};
      await sendOne(payload,'sst-'+a.id+'-'+a.generation+'-'+a.mail_sequence);
-     await db.query(`UPDATE sst_training_assignments SET token_until=now()+interval '30 days',last_mail_at=now(),mail_error='',mail_sequence=mail_sequence+1,next_mail_at=CASE WHEN mail_sequence=0 THEN GREATEST(due::timestamp+interval '1 day',now()+interval '1 day') ELSE now()+$2::int*interval '1 day' END WHERE id=$1`,[a.id,a.reminder_days]);
+     await db.query(`UPDATE sst_training_assignments SET token_until=now()+interval '30 days',last_mail_at=now(),mail_error='',manual_mail_requested=false,mail_sequence=mail_sequence+1,next_mail_at=now() WHERE id=$1`,[a.id]);
     }catch{await db.query("UPDATE sst_training_assignments SET mail_error='Envoi à réessayer',next_mail_at=now()+interval '1 hour' WHERE id=$1",[a.id]);}
    }await db.query('COMMIT');
   }catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}

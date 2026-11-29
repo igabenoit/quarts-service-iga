@@ -39,12 +39,15 @@ test('portail : attribution unique, accès par département, invitation, signatu
   assert.equal((await f.call('POST',base+'/rules',{cookie:admin,body:rule})).status,403);
   assert.equal((await call('POST','/rules',rule)).status,409,'concurrent rule edit');
   const mail=()=>f.query(null,null,{trainingMail:true});
+  assert.equal((await mail()).length,0,'new assignments never email employees automatically');
+  assert.equal((await call('POST','/assignments/'+a.id+'/contact',{email:'887801@example.invalid'},m)).status,400);
+  assert.equal((await call('POST','/assignments/'+a.id+'/contact',{email:'887801@example.invalid',sendNow:true},m)).status,200);
   let messages=await mail();assert.equal(messages.length,1);assert.deepEqual(messages[0].payload.to,['887801@example.invalid']);const token=messages[0].payload.text.match(/formation-sst.html#(\S+)/)[1];
   assert.equal((await mail()).length,0,'no repeated invitation');
   assert.equal((await call('GET','/references/'+documentId,undefined,m)).status,200);
   assert.equal((await call('GET','/references/'+documentId,undefined,o)).status,404);
   await f.query("UPDATE sst_training_assignments SET due=current_date-1,next_mail_at=now()-interval '1 minute'");
-  messages=await mail();assert.equal(messages.length,1,'manager follow-up requires a separate manual first send');assert.match(messages[0].payload.subject,/Rappel/);assert.deepEqual(messages[0].payload.to,['887801@example.invalid']);
+  messages=await mail();assert.equal(messages.length,0,'past-due dates never trigger employee reminders or manager messages');
   assert.equal((await mail()).length,0,'no duplicate reminders before next interval');
   const employee=(method,path,body,t=token)=>f.call(method,'/api/training-invitation'+path,{headers:{...headers,'X-Training-Token':t},body});
   assert.equal((await employee('GET','')).status,200);assert.equal((await employee('GET','',undefined,token+'x')).status,401);
@@ -72,7 +75,7 @@ test('portail : attribution unique, accès par département, invitation, signatu
 
 
   assert.equal((await employee('POST','/sign',{version:saved.body.entry.id,signature:[[[20,20],[250,250]]]})).status,409);
-  await call('POST','/assignments/'+a.id+'/contact',{email:'replacement@example.invalid'},m);assert.equal((await employee('GET','')).status,401,'renewing contact revokes old link');
+  await call('POST','/assignments/'+a.id+'/contact',{email:'replacement@example.invalid',sendNow:true},m);assert.equal((await employee('GET','')).status,401,'renewing contact revokes old link');
   await f.query('INSERT INTO schedule_store_memberships(person_id,department_id) VALUES($1,$2) ON CONFLICT DO NOTHING',[Number(worker.key.split(':')[1]),other.id]);
   assert.equal((await call('GET','')).body.assignments.length,3,'two departments do not duplicate existing equipment assignments');
   await f.query('UPDATE schedule_store_people SET active=false WHERE id=$1',[Number(worker.key.split(':')[1])]);
