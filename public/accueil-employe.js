@@ -12,14 +12,17 @@ import {sstWelcomeTitle,sstWelcomeSubtitle,sstWelcomeInstructions} from './onboa
 const token=location.hash.slice(1);
 const onsite=new URLSearchParams(location.search).has('sur-place');
 const localParams=new URLSearchParams(location.hash.slice(1));
+const onsiteView=new URLSearchParams(location.search).get('vue')==='gerant'?'gerant':'direction';
+const trainingReturn=new URLSearchParams(location.search).get('retour')==='formations';
+const onsiteReturn=()=>trainingReturn?'/formations?volet=sst':employeeDossierUrl(localParams.get('key'),onsiteView);
 const list=document.querySelector('#list'),editor=document.querySelector('#editor'),status=document.querySelector('#status');
 let dirty=false;
 editor.addEventListener('input',()=>{dirty=true;});
 window.addEventListener('beforeunload',event=>{if(onsite&&dirty){event.preventDefault();event.returnValue='';}});
-function saved(state){dirty=false;if(onsite){location.assign(employeeDossierUrl(localParams.get('key')));return;}show(state);}
+function saved(state){dirty=false;if(onsite){location.assign(onsiteReturn());return;}show(state);}
 const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 async function call(action,body={}){
- const url=onsite?'/api/employee-files/onboarding/sur-place/'+action+'?'+new URLSearchParams({key:localParams.get('key'),view:'direction'}):'/api/accueil-employe/'+action;
+ const url=onsite?'/api/employee-files/onboarding/sur-place/'+action+'?'+new URLSearchParams({key:localParams.get('key'),view:onsiteView}):'/api/accueil-employe/'+action;
  if(onsite)body.kind=localParams.get('kind');
  const r=await fetch(url,{method:'POST',cache:'no-store',credentials:onsite?'same-origin':'omit',headers:{'Content-Type':'application/json','X-Employee-Files':'1',...(onsite?{}:{Authorization:'Bearer '+token})},body:JSON.stringify(body)});
  if(action==='lecture'&&r.ok)return r.blob();
@@ -29,11 +32,11 @@ function show(state){
  list.replaceChildren();editor.replaceChildren();
  if(onsite){
   document.querySelector('h1').textContent=state.employee;
-  const back=node('a','← Retour au dossier de '+state.employee);back.href=employeeDossierUrl(localParams.get('key'));back.onclick=event=>{if(dirty&&!confirm('Quitter sans enregistrer votre section?'))event.preventDefault();else dirty=false;};list.append(back);
+  const back=node('a',trainingReturn?'← Retour au suivi SST':'← Retour au dossier de '+state.employee);back.href=onsiteReturn();back.onclick=event=>{if(dirty&&!confirm('Quitter sans enregistrer votre section?'))event.preventDefault();else dirty=false;};list.append(back);
   const d=state.documents[0];
   if(!d.done){openForm(state,d);return;}
   list.append(node('p',d.title+' · PDF signé et classé.'));
-  const link=node('a','Ouvrir et imprimer le PDF signé');link.href='/lecture-pdf.html#'+new URLSearchParams({id:d.originalId,view:'direction',key:localParams.get('key')});list.append(link);return;
+  const link=node('a','Ouvrir et imprimer le PDF signé');link.href='/lecture-pdf.html#'+new URLSearchParams({id:d.originalId,view:onsiteView,key:localParams.get('key')});list.append(link);return;
  }
  list.append(node('p','Échéance · '+String(state.due).slice(0,10)));
  const training=node('div');training.innerHTML=goServiceHTML(state.goService);list.append(training);
@@ -48,7 +51,7 @@ function openForm(state,d){
  if(d.kind==='tuac')form.append(node('p','Une seule signature remplit les trois fiches. Pour imprimer, chargez la feuille originale des TUAC et choisissez Lettre, recto, taille réelle (100 %).'));
  if(d.awaitingDirection){
   form.append(node('p','L’employé a signé sa partie. Ses renseignements et sa signature sont verrouillés; complétez uniquement votre section.'));
-  const original=node('a','Voir la partie signée par l’employé');original.href='/lecture-pdf.html#'+new URLSearchParams({id:d.employeeOriginalId,view:'direction',key:localParams.get('key')});original.target='_blank';original.rel='noopener';form.append(original);
+  const original=node('a','Voir la partie signée par l’employé');original.href='/lecture-pdf.html#'+new URLSearchParams({id:d.employeeOriginalId,view:onsiteView,key:localParams.get('key')});original.target='_blank';original.rel='noopener';form.append(original);
  }
  const fields=new Map(), labels={Emploi:'Date d’emploi',Signature:'Date de signature',Naissance:'Date de naissance',Indicatif:'Indicatif régional (3 chiffres)',Téléphone:'Téléphone (7 chiffres)',Rue:'Numéro et rue',Appartement:'Appartement (facultatif)'};
  if(['renseignements','retraite','tuac'].includes(d.kind)&&onsite){
@@ -124,9 +127,9 @@ function openForm(state,d){
   const eraseSupervisor=node('button','Effacer la signature du responsable');eraseSupervisor.type='button';eraseSupervisor.onclick=()=>{painter.clearRect(0,0,800,200);supervisorStrokes=[];};form.append(eraseSupervisor);
  }
  for(const [action,title] of [['save','Enregistrer et reprendre plus tard'],[d.awaitingDirection?'finalize':'sign',d.awaitingDirection?'Finaliser le document':d.directionRequired?'Signer ma partie':'Signer et classer le PDF']]){
-  const b=node('button',onsite?(action==='save'?'Enregistrer et revenir au dossier':'Finaliser et revenir au dossier'):title);b.type='button';form.append(b);
+  const b=node('button',onsite?((action==='save'?'Enregistrer':'Finaliser')+(trainingReturn?' et revenir au suivi SST':' et revenir au dossier')):title);b.type='button';form.append(b);
   b.onclick=async()=>{if(!check.checked){status.textContent='Veuillez confirmer la lecture de la politique.';return;}prepareTuac?.();if(action!=='save'){validateRetirement?.();validateEmergency?.();if(!form.reportValidity())return;}
-   b.disabled=true;try{const result=await call(action,{kind:d.kind,version:d.version,policy:state.policy.id,answers:Object.fromEntries([...fields].filter(([,i])=>!i.matches(':disabled')).map(([k,i])=>[k,i.type==='checkbox'?(i.checked?'yes':'no'):i.value])),strokes:action==='sign'?strokes:[],supervisorStrokes:action!=='save'?supervisorStrokes:[]});show(result);status.textContent=action==='save'?'Brouillon enregistré.':result.documents.find(doc=>doc.kind===d.kind)?.awaitingDirection?'Votre partie est signée. La direction doit maintenant finaliser le document.':'Document finalisé et classé.';}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
+   b.disabled=true;try{const result=await call(action,{kind:d.kind,version:d.version,policy:state.policy.id,answers:Object.fromEntries([...fields].filter(([,i])=>!i.matches(':disabled')).map(([k,i])=>[k,i.type==='checkbox'?(i.checked?'yes':'no'):i.value])),strokes:action==='sign'?strokes:[],supervisorStrokes:action!=='save'?supervisorStrokes:[]});saved(result);status.textContent=action==='save'?'Brouillon enregistré.':result.documents.find(doc=>doc.kind===d.kind)?.awaitingDirection?'Votre partie est signée. La direction doit maintenant finaliser le document.':'Document finalisé et classé.';}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
  }
  form.onsubmit=e=>e.preventDefault();editor.scrollIntoView();
 }

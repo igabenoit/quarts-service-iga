@@ -74,6 +74,10 @@ test('parcours nouvelle embauche : le formulaire SST est proposé sans attribuer
   const make=await f.call('POST','/api/departments/people',{cookie,body:{name:'Employé SST fictif',group:'regular',active:true,departments:[dep.id],availability:{},employeeCode:'887755'}});
   assert.equal(make.status,200);
   const key=(await admin('GET','state')).body.employees.find(e=>e.name==='Employé SST fictif').key;
+  const managerForm='onboarding/sur-place/state?key='+key+'&view=gerant';
+  assert.equal((await admin('POST',managerForm,{kind:'sst_general'})).status,200,'le gérant peut ouvrir la formation SST de son périmètre');
+  assert.equal((await admin('POST',managerForm,{kind:'renseignements'})).status,403,'le lien SST ne donne pas accès aux renseignements RH');
+  assert.equal((await admin('POST',managerForm,{kind:'urgence'})).status,403,'les renseignements médicaux restent protégés');
   const route='onboarding?key='+key+'&view=direction';
   const before=await admin('GET',route);
   assert.equal(before.status,200);

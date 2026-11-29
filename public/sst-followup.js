@@ -1,0 +1,30 @@
+import {deliveryLabel} from './mail-delivery-label.js';
+const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+export async function mountSstFollowup(){
+ const root=document.querySelector('#app'),modal=document.querySelector('#modal'),content=document.querySelector('#dialog-content'),notice=document.querySelector('#notice');
+ let state,department=new URLSearchParams(location.search).get('departement')||'',search='';
+ async function api(path='',body){const r=await fetch('/api/employee-files/formations/sst'+path,{cache:'no-store',method:body?'POST':'GET',headers:{'Content-Type':'application/json','X-Employee-Files':'1'},body:body?JSON.stringify(body):undefined});const d=await r.json();if(!r.ok)throw Error(d.error||'Suivi indisponible.');return d;}
+ async function run(fn,button){if(button)button.disabled=true;try{await fn();}catch(e){notice.textContent=e.message;notice.className='error';const box=content.querySelector('[role=alert]');if(box)box.textContent=e.message;}finally{if(button)button.disabled=false;}}
+ const settings=()=>state.settings.find(s=>String(s.departmentId)===department);
+ const selected=()=>state.rows.filter(r=>!department||String(r.departmentId)===department);
+ async function load(){state=await api();if(department&&!state.departments.some(d=>String(d.id)===department))department='';if(state.departments.length===1)department=String(state.departments[0].id);draw();}
+ function row(r){return `<article class="card"><h3>${esc(r.name)}</h3><p><strong>${esc(r.title)}</strong></p><p>${esc(r.status)}${r.due?' · '+esc(r.due):''}</p><a class="button ${r.done?'':'primary'}" href="${esc(r.href)}">${r.done?'Consulter la fiche':'Compléter la formation'}</a></article>`;}
+ function cards(){const rows=selected().filter(r=>(r.name+' '+r.title).toLocaleLowerCase('fr').includes(search.toLocaleLowerCase('fr'))),pending=rows.filter(r=>!r.done),done=rows.filter(r=>r.done);root.querySelector('#sstCards').innerHTML=`<h2>À compléter</h2><div class="cards">${pending.map(row).join('')||'<p>Aucune formation attribuée ne reste à compléter.</p>'}</div>${done.length?`<details style="margin-top:24px"><summary>Formations terminées (${done.length})</summary><div class="cards">${done.map(row).join('')}</div></details>`:''}`;}
+ function draw(){
+  const s=settings(),active=s?.followup?.action==='sst.followup.started';
+  root.innerHTML=`<div class="tabs"><a class="button" href="/formations">Autres formations</a><strong>Accueil SST et machines</strong></div><div class="toolbar"><label>Département<select id="sstDepartment"><option value="">Tous mes départements</option>${state.departments.map(d=>`<option value="${d.id}" ${String(d.id)===department?'selected':''}>${esc(d.name)}</option>`).join('')}</select></label><button class="primary" id="sstEmail" ${!department||!selected().some(r=>!r.done)?'disabled':''}>Envoyer le suivi au gérant</button></div>${!department?'<p>Choisissez un département pour préparer son courriel.</p>':`<p>${active?'Rappel tous les '+esc(s.followup.data.days)+' jours après le premier envoi, tant qu’il reste des formations.':'Aucun rappel actif. Le premier envoi se fait manuellement.'} ${active?'<button id="sstStop">Arrêter les rappels</button>':''}</p>`}<label>Rechercher<input type="search" id="sstSearch" placeholder="Employé ou machine" value="${esc(search)}"></label><div id="sstCards"></div><details style="margin-top:24px"><summary>Courriels de suivi</summary><button id="sstRefresh">Actualiser les livraisons</button>${state.mail.filter(m=>!department||String(m.department_id)===department).map(m=>`<p><strong>${esc(m.subject)}</strong><br>${esc(m.status==='cancelled'?'Envoi annulé':deliveryLabel(m))} · ${esc(m.recipients?.join(', '))}</p>`).join('')||'<p>Aucun courriel envoyé.</p>'}</details><details style="margin-top:24px"><summary>Configurer les formations</summary><p><a href="/sst#equipment_training">Machines, fiches et obligations par département</a></p><p><a href="/formations${department?'?departement='+department:''}">Configurer le courriel du gérant</a></p></details>`;
+  root.querySelector('#sstDepartment').onchange=e=>{department=e.target.value;draw();};
+  root.querySelector('#sstSearch').oninput=e=>{search=e.target.value;cards();};
+  root.querySelector('#sstEmail').onclick=e=>run(preview,e.currentTarget);
+  root.querySelector('#sstRefresh').onclick=e=>run(load,e.currentTarget);
+  if(root.querySelector('#sstStop'))root.querySelector('#sstStop').onclick=e=>run(async()=>{await api('/stop',{departmentId:Number(department)});await load();notice.textContent='Rappels arrêtés.';},e.currentTarget);
+  cards();
+ }
+ async function preview(){
+  const dep=Number(department),data=await api('/preview',{departmentId:dep}),requestId=crypto.randomUUID();
+  content.innerHTML=`<h2>Envoyer le suivi SST au gérant</h2><p>À : <strong>${esc(data.payload.to.join(', '))}</strong></p><form id="sstSend"><label>Rappeler tous les combien de jours ?<input name="days" type="number" min="1" max="90" value="7" required></label><p>Les rappels commencent après cet envoi et cessent lorsque les formations sont terminées. Vous pouvez les arrêter à tout moment.</p><details open><summary>Aperçu du courriel</summary><p><strong>${esc(data.payload.subject)}</strong></p><pre style="white-space:pre-wrap;font:inherit">${esc(data.payload.text)}</pre></details><div role="alert"></div><div class="actions"><button class="primary">Envoyer et activer les rappels</button><button type="button" id="sstClose">Annuler</button></div></form>`;
+  modal.showModal();content.querySelector('#sstClose').onclick=()=>modal.close();
+  content.querySelector('#sstSend').onsubmit=e=>{e.preventDefault();const days=Number(new FormData(e.target).get('days'));run(async()=>{await api('/send',{departmentId:dep,requestId,reminderDays:days,recipients:data.payload.to});modal.close();await load();notice.className='success';notice.textContent='Courriel mis en file. Les rappels commenceront après son envoi.';},e.submitter);};
+ }
+ await run(load);
+}

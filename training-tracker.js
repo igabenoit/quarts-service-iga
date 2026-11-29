@@ -1,4 +1,5 @@
 import {withDelivery} from './mail-delivery.js';
+import {installSstFollowup,prepareSstFollowups} from './sst-followup.js';
 import {installCampusTraining,campusLink,campusItems,campusMailHistory} from './campus-training.js';
 import {randomUUID} from 'node:crypto';
 import {installDocumentUploads} from './document-uploads.js';
@@ -43,6 +44,7 @@ export async function installTrainingTracker(app,{pool,sourcePool,auth,origin,wr
  const audit=(db,a,action,data,planId=null)=>db.query('INSERT INTO training_events(plan_id,action,actor,data) VALUES($1,$2,$3,$4)',[planId,action,json(a.audit),json(data)]);
  async function plan(a,id,db=pool){allowed(a);if(!uuid(id))fail('Parcours introuvable.',404);const p=(await db.query('SELECT *,due_date::text AS due_date FROM training_plans WHERE id=$1',[id])).rows[0];if(!p||!scope(a,p.department_id))fail('Parcours inaccessible.',404);const dir=await directory();const e=dir.employees.find(e=>e.key===p.employee_key);if(!a.admin&&(!e||!e.departments.map(Number).includes(Number(p.department_id))))fail('Cet employé a changé de département.',403);return p;}
  installCampusTraining(app,{base,pool,sourcePool,auth,origin,wrap,transaction,directory,plan,audit});
+ installSstFollowup(app,{pool,sourcePool,auth,origin,wrap,transaction,directory});
  async function references(department){return (await sourcePool.query(`SELECT d.id,d.name,r.title FROM sst_visible_documents d JOIN sst_records r ON r.id=d.record_id WHERE r.kind='equipment' AND r.department_id=$1 AND r.archived_at IS NULL AND d.archived_at IS NULL AND d.mime='application/pdf' ORDER BY r.title,d.name`,[department])).rows;}
  app.get(base,auth,wrap(async(req,res)=>{
   const a=req.ef;allowed(a);const dir=await directory(),deps=dir.departments.filter(d=>scope(a,d.id)),ids=deps.map(d=>Number(d.id));
@@ -91,6 +93,7 @@ export async function installTrainingTracker(app,{pool,sourcePool,auth,origin,wr
 
 export async function sendTrainingMail(pool,sourcePool,{fetchImpl=fetch,env=process.env}={}){
  if(!pool||!env.RESEND_API_KEY)return;
+ await prepareSstFollowups(pool,sourcePool);
  // One digest per department and ISO week. No real mail is created without configured recipients.
  const settings=[]; // Envois manuels uniquement; aucun rappel créé par le worker.
  for(const s of settings){if(!s.recipients.length)continue;const plans=(await pool.query("SELECT *,due_date::text AS due_date,to_char(clock_timestamp() AT TIME ZONE 'America/Toronto','IYYY-IW') AS week FROM training_plans WHERE department_id=$1 AND due_date<(clock_timestamp() AT TIME ZONE 'America/Toronto')::date AND EXISTS(SELECT 1 FROM jsonb_array_elements(items) i WHERE i->>'status'<>'done')",[s.department_id])).rows;if(!plans.length)continue;
