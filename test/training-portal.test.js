@@ -44,7 +44,7 @@ test('portail : attribution unique, accès par département, invitation, signatu
   assert.equal((await call('GET','/references/'+documentId,undefined,m)).status,200);
   assert.equal((await call('GET','/references/'+documentId,undefined,o)).status,404);
   await f.query("UPDATE sst_training_assignments SET due=current_date-1,next_mail_at=now()-interval '1 minute'");
-  messages=await mail();assert.equal(messages.length,2);assert.match(messages[0].payload.subject,/Rappel/);assert.deepEqual(messages[1].payload.to,['manager@example.invalid']);assert.ok(!messages[1].payload.text.includes(token),'manager receives a login link, not the employee token');
+  messages=await mail();assert.equal(messages.length,1,'manager follow-up requires a separate manual first send');assert.match(messages[0].payload.subject,/Rappel/);assert.deepEqual(messages[0].payload.to,['887801@example.invalid']);
   assert.equal((await mail()).length,0,'no duplicate reminders before next interval');
   const employee=(method,path,body,t=token)=>f.call(method,'/api/training-invitation'+path,{headers:{...headers,'X-Training-Token':t},body});
   assert.equal((await employee('GET','')).status,200);assert.equal((await employee('GET','',undefined,token+'x')).status,401);

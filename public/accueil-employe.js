@@ -16,10 +16,10 @@ const list=document.querySelector('#list'),editor=document.querySelector('#edito
 let dirty=false;
 editor.addEventListener('input',()=>{dirty=true;});
 window.addEventListener('beforeunload',event=>{if(onsite&&dirty){event.preventDefault();event.returnValue='';}});
-function saved(state){dirty=false;if(onsite){location.assign(employeeDossierUrl(localParams.get('key')));return;}show(state);}
+function saved(state){dirty=false;if(onsite){location.assign(new URLSearchParams(location.search).get('retour')==='formations'?'/formations?volet=sst':employeeDossierUrl(localParams.get('key')));return;}show(state);}
 const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 async function call(action,body={}){
- const url=onsite?'/api/employee-files/onboarding/sur-place/'+action+'?'+new URLSearchParams({key:localParams.get('key'),view:'direction'}):'/api/accueil-employe/'+action;
+ const url=onsite?'/api/employee-files/onboarding/sur-place/'+action+'?'+new URLSearchParams({key:localParams.get('key'),view:new URLSearchParams(location.search).get('vue')==='gerant'?'gerant':'direction'}):'/api/accueil-employe/'+action;
  if(onsite)body.kind=localParams.get('kind');
  const r=await fetch(url,{method:'POST',cache:'no-store',credentials:onsite?'same-origin':'omit',headers:{'Content-Type':'application/json','X-Employee-Files':'1',...(onsite?{}:{Authorization:'Bearer '+token})},body:JSON.stringify(body)});
  if(action==='lecture'&&r.ok)return r.blob();
