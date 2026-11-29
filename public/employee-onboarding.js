@@ -1,3 +1,4 @@
+import {onboardingTasksHTML} from './onboarding-tasks.js';
 import {deliveryLabel as providerDeliveryLabel} from './mail-delivery-label.js';
 import {parseFollowUpEmails} from './onboarding-follow-up.js';
 const esc=value=>String(value??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -70,7 +71,7 @@ export async function renderOnboardingPanel(panel,key,{view,signedPdfUrl,consoli
  const additions=(c.defaultDocuments||[]).filter(kind=>!items.some(d=>d.kind===kind));
  if(c.eligible){
   const status=document.createElement('div');status.className='onboarding-status';
-  status.innerHTML='<p><strong>'+done+' complété(s)</strong> · '+(items.length-done)+' à compléter'+(c.due?' · Échéance : '+esc(date(c.due)):'')+'</p><p><strong>Prochaine étape :</strong> '+(c.completed_at?'Dossier complété.':items.some(d=>d.awaitingDirection)?'Finaliser les documents signés par l’employé.':!c.invited_at?'Compléter votre partie, puis préparer l’envoi.':['renseignements','retraite','tuac'].some(kind=>{const d=c.documents.find(d=>d.kind===kind);return d&&!d.done&&!d.original_id;})?'Compléter votre partie avec les boutons ci-dessous.':'En attente des documents de l’employé.')+'</p><progress max="'+Math.max(1,items.length)+'" value="'+done+'" aria-label="Documents finalisés"></progress>'+items.filter(d=>!d.done&&!d.original_id).map(d=>'<div class="row spread"><span>'+esc(c.catalog[d.kind])+'</span>'+(d.original_id?'<a href="'+esc(signedPdfUrl(d.original_id))+'" target="_blank" rel="noopener">'+(d.kind==='cheque'?'Voir le spécimen':d.kind==='ethique'?'Voir / imprimer les signatures':'PDF signé')+'</a>':d.done?'<span class="badge ok">'+(d.kind==='cheque'?'Reçu':'Signé')+' · accès réservé</span>':d.awaitingDirection?'<span class="badge warn">Signé par l’employé · À finaliser par la direction</span><a href="/accueil-employe.html?sur-place#'+esc(new URLSearchParams({key,kind:d.kind}))+'">Finaliser ma partie</a><a target="_blank" rel="noopener" href="'+esc(signedPdfUrl(d.employeeOriginalId))+'">Partie employé signée</a>':'<span class="badge warn">'+(d.kind==='cheque'?'À fournir par l’employé':'À remplir par l’employé')+'</span>')+'</div>').join('')+(!consolidated&&done?'<details><summary>Voir les '+done+' documents complétés</summary>'+items.filter(d=>d.done||d.original_id).map(d=>'<div class="row spread"><span>'+esc(c.catalog[d.kind])+'</span>'+(d.original_id?'<a href="'+esc(signedPdfUrl(d.original_id))+'" target="_blank" rel="noopener">'+(d.kind==='cheque'?'Voir le spécimen':d.kind==='ethique'?'Voir / imprimer les signatures':'PDF signé')+'</a>':d.done?'<span class="badge ok">'+(d.kind==='cheque'?'Reçu':'Signé')+' · accès réservé</span>':d.awaitingDirection?'<span class="badge warn">Signé par l’employé · À finaliser par la direction</span><a href="/accueil-employe.html?sur-place#'+esc(new URLSearchParams({key,kind:d.kind}))+'">Finaliser ma partie</a><a target="_blank" rel="noopener" href="'+esc(signedPdfUrl(d.employeeOriginalId))+'">Partie employé signée</a>':'<span class="badge warn">'+(d.kind==='cheque'?'À fournir par l’employé':'À remplir par l’employé')+'</span>')+'</div>').join('')+'</details>':'');panel.append(status);
+  status.innerHTML='<p><strong>'+done+' complété(s)</strong> · '+(items.length-done)+' à compléter'+(c.due?' · Échéance : '+esc(date(c.due)):'')+'</p>'+onboardingTasksHTML(items,c,key,view)+(!consolidated&&done?'<details><summary>Voir les '+done+' documents complétés</summary>'+items.filter(d=>d.done||d.original_id).map(d=>'<div class="row spread"><span>'+esc(c.catalog[d.kind])+'</span>'+(d.original_id?'<a href="'+esc(signedPdfUrl(d.original_id))+'" target="_blank" rel="noopener">'+(d.kind==='cheque'?'Voir le spécimen':d.kind==='ethique'?'Voir / imprimer les signatures':'PDF signé')+'</a>':d.done?'<span class="badge ok">'+(d.kind==='cheque'?'Reçu':'Signé')+' · accès réservé</span>':d.awaitingDirection?'<span class="badge warn">Signé par l’employé · À finaliser par la direction</span><a href="/accueil-employe.html?sur-place#'+esc(new URLSearchParams({key,kind:d.kind}))+'">Finaliser ma partie</a><a target="_blank" rel="noopener" href="'+esc(signedPdfUrl(d.employeeOriginalId))+'">Partie employé signée</a>':'<span class="badge warn">'+(d.kind==='cheque'?'À fournir par l’employé':'À remplir par l’employé')+'</span>')+'</div>').join('')+'</details>':'');panel.append(status);
   if(additions.length){
    const available=document.createElement('div');available.className='onboarding-additions';
    available.innerHTML=additions.map(kind=>'<div class="row spread"><strong>'+esc(c.catalog[kind])+'</strong><span class="badge warn">À ajouter à l’envoi</span></div>').join('')+'<p>Ces documents sont sélectionnés ci-dessous. Enregistrez pour les ajouter au lien personnel existant, ou choisissez l’envoi par courriel.</p>';status.append(available);
@@ -80,24 +81,6 @@ export async function renderOnboardingPanel(panel,key,{view,signedPdfUrl,consoli
    actions.innerHTML+= (c.active?'<button class="secondary" data-op="revoke">Révoquer le lien</button>':'<p>Lien révoqué</p>')+'<button class="secondary" data-op="renew">Créer un nouveau lien</button>';panel.append(actions);
    for(const button of actions.querySelectorAll('[data-op]')){button.disabled=c.canInvite===false;button.onclick=()=>change(button.dataset.op);}
   }
- }
- const personal=c.documents.find(d=>d.kind==='renseignements');
- if(!personal?.done&&!personal?.original_id&&!personal?.awaitingDirection){
-  const preparation=document.createElement('p'),link=document.createElement('a');
-  link.className='button secondary';link.textContent='Compléter la section employeur';
-  link.href='/accueil-employe.html?sur-place#'+new URLSearchParams({key,kind:'renseignements'});
-  preparation.append(link);panel.append(preparation);
- }
- const retirement=c.documents.find(d=>d.kind==='retraite');
- if(!retirement?.done&&!retirement?.original_id&&!retirement?.awaitingDirection){
-  const preparation=document.createElement('p'),link=document.createElement('a');link.className='button secondary';link.textContent='Régime de retraite · Compléter la section direction';
-  link.href='/accueil-employe.html?sur-place#'+new URLSearchParams({key,kind:'retraite'});
-  preparation.append(link);panel.append(preparation);
- }
- const tuac=c.documents.find(d=>d.kind==='tuac');
- if(!tuac?.done&&!tuac?.original_id&&!tuac?.awaitingDirection&&view==='direction'){
-  const preparation=document.createElement('p'),link=document.createElement('a');link.className='button secondary';link.textContent='TUAC · Compléter la date d’emploi';
-  link.href='/accueil-employe.html?sur-place#'+new URLSearchParams({key,kind:'tuac'});preparation.append(link);panel.append(preparation);
  }
  const formHost=document.createElement('details');
  
