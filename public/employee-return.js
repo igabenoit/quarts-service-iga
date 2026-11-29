@@ -1,5 +1,6 @@
-export function employeeDossierUrl(key){
- return /^(service|store):\d+$/.test(key||'')?'/dossiers-employes?vue=direction#dossiers/'+key:'/dossiers-employes?vue=direction';
+export function employeeDossierUrl(key,view='direction'){
+ const role=['direction','gerant','employe','sst'].includes(view)?view:'direction';
+ return /^(service|store):\d+$/.test(key||'')?'/dossiers-employes?vue='+role+'#dossiers/'+key:'/dossiers-employes?vue='+role;
 }
 export function collapseEmployeeSection(panel,title){
  const details=document.createElement('details'),summary=document.createElement('summary');
