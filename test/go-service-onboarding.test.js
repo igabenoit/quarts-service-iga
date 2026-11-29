@@ -46,7 +46,7 @@ test('GO Service obligatoire : attribution, ancien parcours conservé, guide, li
   const invitation=must(await admin('POST','onboarding/invite?key='+key+'&view=direction',{documents:['tuac'],email:'employee@example.invalid',managerEmail:'manager@example.invalid',due:'2030-01-01',days:3}));
   const token=invitation.path.split('#')[1],employee=()=>f.call('POST','/api/accueil-employe/state',{headers:{...headers,Authorization:'Bearer '+token},body:{}});
   let welcome=must(await employee());assert.equal(welcome.goService.rows[0].planId,first.rows[0].planId);assert.equal(welcome.goService.complete,false);assert.equal(welcome.documents.length,1);
-  assert.doesNotMatch(JSON.stringify(welcome.goService),/887762|Campus2027|GO existante/);
+  assert.doesNotMatch(JSON.stringify(welcome.goService),/887762|fictitious-campus-test|GO existante/);
   const p=must(await admin('GET','formations/plans/'+first.rows[0].planId)).plan;
   must(await admin('POST','formations/plans/'+p.id,{version:p.version,itemId:p.items[0].id,status:'done',completedDate:'2026-11-29',trainer:'Gérant fictif'}));
   welcome=must(await employee());assert.equal(welcome.goService.complete,true);
