@@ -1,3 +1,5 @@
+import {workflowState} from './onboarding/workflow.js';
+import {onboardingTasks} from './public/onboarding-tasks.js';
 import {installEmployeeAttachments} from './employee-attachments.js';
 import {originalName,installDocumentUploads,installDocumentUploadSchema} from './document-uploads.js';
 import {sendPrivateBytes} from './private-response.js';
@@ -141,11 +143,14 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
   if(['gerant','direction'].includes(a.view)){
    const hires=(await sourcePool.query("SELECT 'store:'||id AS key FROM schedule_store_people WHERE onboarding_new AND service_employee_id IS NULL UNION ALL SELECT 'service:'||id FROM schedule_employees WHERE onboarding_new")).rows;
    for(const h of hires)if(byKey.has(h.key))onboarding[h.key]={invited:null,total:0,done:0};
-   const cases=(await pool.query('SELECT c.employee_key,c.invited_at,c.activity,c.due,c.completed_at,d.kind,d.original_id FROM onboarding_cases c LEFT JOIN onboarding_docs d USING(employee_key)')).rows;
+   const cases=(await pool.query('SELECT c.employee_key,c.invited_at,c.activity,c.due,c.completed_at,d.kind,d.original_id,d.draft FROM onboarding_cases c LEFT JOIN onboarding_docs d USING(employee_key)')).rows;
    for(const r of cases){
     if(!byKey.has(r.employee_key))continue;
     const entry=onboarding[r.employee_key]??={total:0,done:0};entry.invited=r.invited_at;
     if(r.kind){
+     const task=onboardingTasks([{kind:r.kind,original_id:r.original_id,...workflowState(r)}],a.view);
+     entry.needsDirection=!!entry.needsDirection||task.mine.length>0;
+     entry.awaitsEmployee=!!entry.awaitsEmployee||task.employee.length>0;
      entry.total++;
      if(r.original_id){
       entry.done++;
