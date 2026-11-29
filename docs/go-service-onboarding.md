@@ -1,6 +1,6 @@
 # GO Service dans le parcours d’accueil
 
-Les nouvelles embauches actives (`onboarding_new`) et les employés avec un dossier d’accueil reçoivent un parcours obligatoire GO Service lorsqu’ils ouvrent leur portail, lorsque la direction ouvre les dossiers ou consulte leur fiche. Le module utilise les tables privées `training_lists`, `training_plans` et `training_events` existantes, sans migration.
+Les nouvelles embauches actives (`onboarding_new`) reçoivent un parcours obligatoire GO Service lorsqu’elles ouvrent leur portail, lorsque la direction ouvre les dossiers ou consulte leur fiche. La seule présence de documents administratifs chez un employé ancien ne déclenche pas d’attribution. Les parcours GO Service déjà attribués restent visibles et obligatoires. Le module utilise les tables privées `training_lists`, `training_plans` et `training_events` existantes, sans migration.
 
 - Service : « Formation GO Service - Rayon du Service »; autres départements : « Formation GO Service ».
 - Échéance du dossier d’accueil si déjà définie, sinon sept jours. Les échéances existantes ne sont pas remplacées.

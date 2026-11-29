@@ -11,7 +11,7 @@ export function createGoServiceOnboarding({pool,sourcePool,directory,transaction
   const [kind,id]=key.split(':');
   const hire=(await sourcePool.query('SELECT onboarding_new FROM '+(kind==='service'?'schedule_employees':'schedule_store_people')+' WHERE id=$1',[id])).rows[0];
   const onboarding=(await db.query('SELECT due::text AS due FROM onboarding_cases WHERE employee_key=$1',[key])).rows[0];
-  const required=!!hire?.onboarding_new||!!onboarding;
+  const required=!!hire?.onboarding_new;
   // Serialize competing page loads for this employee; the existing assignment is authoritative.
   if(ensure&&required&&employee.active)await db.query('SELECT pg_advisory_xact_lock(hashtext($1))',['go-service:'+key]);
   let plans=(await db.query('SELECT id,department_id,items,due_date::text AS due_date FROM training_plans WHERE employee_key=$1 ORDER BY created_at,id',[key])).rows;
@@ -26,15 +26,14 @@ export function createGoServiceOnboarding({pool,sourcePool,directory,transaction
    }
   }
   const rows=plans.flatMap(p=>p.items.filter(isGoService).map(i=>({planId:p.id,itemId:i.id,departmentId:Number(p.department_id),title:i.title,status:i.status,completedDate:i.completedDate||'',dueDate:p.due_date,guideUrl:'/campus-guide/go-service.html'+(/Rayon du Service/i.test(i.title)?'?rayon=service':''),url:'https://sobeys.csod.com/'})));
-  return {required,rows,complete:rows.length>0&&rows.every(i=>i.status==='done'),matriculePending:!/^\d{6}$/.test(employee.matricule||'')};
+  return {required:required||rows.length>0,rows,complete:rows.length>0&&rows.every(i=>i.status==='done'),matriculePending:!/^\d{6}$/.test(employee.matricule||'')};
  }
  async function read(employee){const dir=await directory();return transaction(db=>summary(db,employee,dir));}
  async function sync(employees,dir){
   if(!pool)return;
   const hires=(await sourcePool.query("SELECT 'store:'||id AS key FROM schedule_store_people WHERE onboarding_new AND service_employee_id IS NULL UNION ALL SELECT 'service:'||id FROM schedule_employees WHERE onboarding_new")).rows;
   await transaction(async db=>{
-   const cases=(await db.query('SELECT employee_key FROM onboarding_cases')).rows;
-   const keys=new Set([...hires.map(h=>h.key),...cases.map(c=>c.employee_key)]);
+   const keys=new Set(hires.map(h=>h.key));
    for(const e of employees.filter(e=>e.active&&keys.has(e.key)))await summary(db,e,dir);
   });
  }

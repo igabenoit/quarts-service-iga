@@ -14,6 +14,9 @@ test('GO Service obligatoire : attribution, ancien parcours conservé, guide, li
   const people=(await f.query("SELECT id,name FROM schedule_store_people WHERE name LIKE 'GO %'")).rows;
   const key='store:'+people.find(p=>p.name==='GO nouvelle').id,oldKey='store:'+people.find(p=>p.name==='GO existante').id;
   await f.query("UPDATE schedule_store_people SET onboarding_new=false WHERE name LIKE 'GO %'");
+  await f.query('INSERT INTO onboarding_cases(employee_key) VALUES($1)',[key],{vault:true});
+  const existingCase=must(await admin('GET','go-service/'+key));
+  assert.equal(existingCase.required,false);assert.equal(existingCase.rows.length,0,'des documents administratifs seuls ne font pas une nouvelle embauche');
   const list=must(await admin('POST','formations/lists',{departmentId:dep.id,title:'Ancien GO Service',items:[{title:'Formation GO Service',platform:'campus'}]}));
   must(await admin('POST','formations/assign',{listId:list.id,employeeKeys:[oldKey],dueDate:'2026-11-01'}));
   const oldPlan=must(await admin('GET','formations')).plans.find(p=>p.employee_key===oldKey);
