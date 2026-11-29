@@ -1,6 +1,7 @@
 import {buildPersonalInformation} from './accueil-renseignements.js';
 import {configureTuacFields} from './tuac-phone.js';
 import {renderEmployeeProgress} from './accueil-progress.js';
+import {goServiceHTML} from './go-service-panel.js';
 import {buildRetirement} from './accueil-retraite.js';
 import {buildEmergency} from './accueil-urgence.js';
 import {buildSst} from './accueil-sst.js';
@@ -30,6 +31,7 @@ function show(state){
   const link=node('a','Ouvrir et imprimer le PDF signé');link.href='/lecture-pdf.html#'+new URLSearchParams({id:d.originalId,view:'direction',key:localParams.get('key')});list.append(link);return;
  }
  list.append(node('p','Échéance · '+String(state.due).slice(0,10)));
+ const training=node('div');training.innerHTML=goServiceHTML(state.goService);list.append(training);
  if(state.documents.some(d=>['sst','sst_general'].includes(d.kind)&&!d.employeeSigned&&!d.done)){
   const reminder=node('div'),subtitle=node('p');reminder.className='banner';subtitle.append(node('strong',sstWelcomeSubtitle));reminder.append(node('strong',sstWelcomeTitle),subtitle,node('p',sstWelcomeInstructions));list.append(reminder);
  }

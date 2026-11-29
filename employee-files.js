@@ -5,6 +5,7 @@ import {installEmployeeDiscipline} from './employee-discipline.js';
 import {installTuacPostings} from './tuac-postings.js';
 import {installScheduleEmail} from './schedule-email.js';
 import {installTrainingTracker} from './training-tracker.js';
+import {createGoServiceOnboarding} from './go-service-onboarding.js';
 import {saveDirectionSignature} from './onboarding/ethics-source.js';
 import {ethicsSignatureExcerpt} from './onboarding/ethics-print.js';
 import {tuacPrintCopy} from './onboarding/tuac-print.js';
@@ -119,6 +120,7 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
  async function originals(id,db=pool){return (await db.query('SELECT l.id AS link_id,l.reason,l.created_at AS linked_at,o.id,o.name,o.mime,o.size,o.sha256,o.provenance,o.document_date::text AS document_date,o.signature_kind,o.actor,o.created_at,o.sst_document_id FROM employee_file_links l JOIN employee_file_originals o ON o.id=l.original_id WHERE l.assignment_id=$1 ORDER BY l.created_at,l.id',[id])).rows;}
  async function state(a){
   const dir=await directory(),employees=dir.employees.filter(e=>visible(a,e)),byKey=new Map(employees.map(e=>[e.key,e]));
+  if(pool&&a.view!=='sst')await goService.sync(employees,dir);
   const receivedDocuments=[];
   if(trialPool && a.admin && a.view==='direction'){
    const owner=process.env.EMPLOYEE_TRIAL_DIRECTORY_KEY;
@@ -159,10 +161,16 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
   await saveDirectionSignature(req.body?.strokes,req.ef.audit);
   res.json({ok:true});
  }));
- const reminders=await installOnboarding(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,person,content,saveOriginal,publishedPolicy,date,synthetic:storageStatus.synthetic,event});
+ const goService=createGoServiceOnboarding({pool,sourcePool,directory,transaction});
+ const reminders=await installOnboarding(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,person,content,saveOriginal,publishedPolicy,date,synthetic:storageStatus.synthetic,event,goService});
  await installEmployeeDiscipline(app,{pool,auth,origin,wrap,transaction,directory,person,event,date});
  await installTuacPostings(app,{pool,auth,origin,wrap,transaction,directory});
  await installTrainingTracker(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,date});
+ app.get(BASE+'/go-service/:key',auth,wrap(async(req,res)=>{
+  const e=person(req.ef,await directory(),req.params.key);
+  if(!content(req.ef,e,'general'))fail('Formation inaccessible.',403);
+  res.json(await goService.read(e));
+ }));
  installEmployeeAttachments(app,{pool,auth,origin,wrap,transaction,directory,person,saveOriginal,event});
  installScheduleEmail(app,{pool,sourcePool,auth,origin,wrap,transaction,directory});
  app.get(BASE+'/state',auth,wrap(async(req,res)=>res.json(await state(req.ef))));
