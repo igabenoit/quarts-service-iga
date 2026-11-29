@@ -51,7 +51,7 @@ function openForm(state,d){
  if(d.kind==='tuac')form.append(node('p','Une seule signature remplit les trois fiches. Pour imprimer, chargez la feuille originale des TUAC et choisissez Lettre, recto, taille réelle (100 %).'));
  if(d.awaitingDirection){
   form.append(node('p','L’employé a signé sa partie. Ses renseignements et sa signature sont verrouillés; complétez uniquement votre section.'));
-  const original=node('a','Voir la partie signée par l’employé');original.href='/lecture-pdf.html#'+new URLSearchParams({id:d.employeeOriginalId,view:'direction',key:localParams.get('key')});original.target='_blank';original.rel='noopener';form.append(original);
+  const original=node('a','Voir la partie signée par l’employé');original.href='/lecture-pdf.html#'+new URLSearchParams({id:d.employeeOriginalId,view:onsiteView,key:localParams.get('key')});original.target='_blank';original.rel='noopener';form.append(original);
  }
  const fields=new Map(), labels={Emploi:'Date d’emploi',Signature:'Date de signature',Naissance:'Date de naissance',Indicatif:'Indicatif régional (3 chiffres)',Téléphone:'Téléphone (7 chiffres)',Rue:'Numéro et rue',Appartement:'Appartement (facultatif)'};
  if(['renseignements','retraite','tuac'].includes(d.kind)&&onsite){
