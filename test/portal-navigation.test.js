@@ -36,7 +36,12 @@ const portalSource=(await readFile(new URL('../public/training-portal.js',import
 test('les filtres du registre restent dans le registre; les fiches papier participent au suivi',()=>{
  const root={innerHTML:'',querySelector(){return {focus(){}};}};
  const ctx={document:{},Date,register:{},rootFixture:root};vm.createContext(ctx);vm.runInContext(portalSource,ctx);
- vm.runInContext("root=rootFixture;state={assignments:[],forms:[{id:'signed',employeeKey:'store:1',equipment_id:'eq',status:'completed',date:'2026-11-14',task:'Utilisation',paperDocumentId:'pdf'},{id:'future',employeeKey:'store:1',equipment_id:'eq2',status:'draft',date:'2099-01-01',task:'Nettoyage'}],equipment:[{id:'eq',title:'Machine fictive',department_id:1},{id:'eq2',title:'Autre machine',department_id:1}],employees:[{key:'store:1',name:'Camille fictive'}],departments:[{id:1,name:'Charcuterie'}],actor:{kind:'admin'},mailReady:true};draw();",ctx);
+ vm.runInContext("root=rootFixture;state={assignments:[],forms:[{id:'signed',employeeKey:'store:1',equipment_id:'eq',status:'completed',date:'2026-11-14',task:'Utilisation',paperDocumentId:'pdf'},{id:'future',employeeKey:'store:1',equipment_id:'eq2',status:'draft',date:'2099-01-01',task:'Nettoyage'}],equipment:[{id:'eq',title:'Machine fictive',department_id:1},{id:'eq2',title:'Autre machine',department_id:1}],employees:[{key:'store:1',name:'Camille fictive'}],departments:[{id:1,name:'Charcuterie'}],actor:{kind:'admin'},guides:[],rules:[],mailReady:true};draw();",ctx);
+ assert.match(root.innerHTML,/Catalogue et obligations/);
+ assert.match(root.innerHTML,/Définissez les tâches obligatoires/);
+ assert.doesNotMatch(root.innerHTML,/data-section="workers"/);
+ // Exercise the retained legacy renderer explicitly, independently of the admin landing page.
+ vm.runInContext("section='workers';draw()",ctx);
  assert.match(root.innerHTML,/1<\/strong><span>Terminées/);
  root.innerHTML='REGISTRE';root.onchange({target:{dataset:{filter:'department'},value:'1',closest:()=>null}});assert.equal(root.innerHTML,'REGISTRE');
  vm.runInContext("status='completed';draw()",ctx);assert.match(root.innerHTML,/references\/pdf/);assert.match(root.innerHTML,/dossiers-employes#dossiers\/store:1/);
