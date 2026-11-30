@@ -1,11 +1,51 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {departmentFixture} from './department-fixture.js';
-import {approvalPayload} from '../leave-approval-mail.js';
+import {approvalPayload,installApprovalMail} from '../leave-approval-mail.js';
 import {undoLast} from '../undo.js';
 
 const period=(date,startMinute=750,endMinute=810)=>({date,startMinute,endMinute,allDay:startMinute===0&&endMinute===1440});
 const input=p=>({startDate:p.date,endDate:p.date,allDay:p.allDay,startTime:`${String(Math.floor(p.startMinute/60)).padStart(2,'0')}:${String(p.startMinute%60).padStart(2,'0')}`,endTime:p.endMinute===1440?'24:00':`${String(Math.floor(p.endMinute/60)).padStart(2,'0')}:${String(p.endMinute%60).padStart(2,'0')}`});
+test('le processus d’envoi transmet une correction et conserve le même message lors d’une reprise',async()=>{
+ const f=await departmentFixture(),oldKey=process.env.RESEND_API_KEY;
+ process.env.RESEND_API_KEY='';
+ try{
+  const {pool}=f,old=period('2030-10-14'),updated=period('2030-10-22',840,900);
+  const dept=(await pool.query("SELECT id FROM schedule_leave_departments WHERE code='service'")).rows[0].id;
+  await pool.query("UPDATE schedule_leave_mail_settings SET test_recipient='test@example.com' WHERE id=1");
+  await pool.query(`INSERT INTO schedule_leave_requests(id,submission_key,employee_name,email,reason,periods,first_date,last_date,status,is_test,department_id,department_name)
+   VALUES(99,'00000000-0000-4000-8000-000000000099','Camille','employee@example.com','Motif confidentiel',$1,'2030-10-14','2030-10-14','pending',TRUE,$2,'Service')`,[JSON.stringify([old]),dept]);
+  const decide=body=>f.call('patch','/api/leave/requests/:id',{params:{id:99},body});
+  const calls=[];let fail=false;
+  const worker=await installApprovalMail(pool,{autoStart:false,fetchImpl:async(_url,options)=>{
+   calls.push({headers:options.headers,payload:JSON.parse(options.body)});
+   if(fail)throw Error('simulated timeout');
+   return {ok:true,status:200,json:async()=>({id:'mock-'+calls.length})};
+  }});
+  const send=async()=>{await pool.query("UPDATE schedule_leave_approval_mail SET available_at=clock_timestamp()-interval '1 minute',last_attempt_at=NULL WHERE status IN ('pending','error')");process.env.RESEND_API_KEY='fake-key-for-mocked-provider';try{await worker.run();}finally{process.env.RESEND_API_KEY='';}};
+  assert.equal((await decide({status:'approved',version:1,note:'Note interne initiale'})).code,200);
+  await send();assert.equal(calls.length,1);
+  const initial=structuredClone(calls[0].payload);
+  assert.equal(initial.subject,'[TEST] Congé confirmé — demande n° 99');
+  assert.doesNotMatch(initial.text,/remplace la confirmation précédente|Note interne|Motif confidentiel/);
+  const correction=await decide({status:'approved',version:2,note:'Raison privée de correction',periods:[input(updated)]});
+  assert.equal(correction.code,200);assert.equal(correction.body.corrected,true);
+  fail=true;await send();assert.equal(calls.length,2);
+  const corrected=calls[1].payload;
+  assert.equal(corrected.subject,'[TEST] Congé corrigé — demande n° 99');
+  assert.match(corrected.html,/<h1[^>]*>Congé corrigé<\/h1>/);
+  for(const content of [corrected.text,corrected.html]){
+   assert.match(content,/remplace la confirmation précédente/);
+   assert.match(content,/22 octobre 2030/);
+   assert.match(content,/14 h 00 à 15 h 00/);
+   assert.doesNotMatch(content,/14 octobre 2030|Raison privée|Motif confidentiel/);
+  }
+  fail=false;await send();assert.equal(calls.length,3);assert.deepEqual(calls[2],calls[1]);
+  const jobs=(await pool.query('SELECT status,payload FROM schedule_leave_approval_mail WHERE request_id=99 ORDER BY request_version')).rows;
+  assert.deepEqual(jobs.map(j=>j.status),['sent','sent']);assert.deepEqual(jobs[0].payload,initial);assert.deepEqual(jobs[1].payload,corrected);
+  await send();assert.equal(calls.length,3);
+ }finally{if(oldKey===undefined)delete process.env.RESEND_API_KEY;else process.env.RESEND_API_KEY=oldKey;await f.db.close();}
+});
 test('correction de congé accepté : dates, absences, autres demandes, historique et Annuler',async t=>{
  const f=await departmentFixture();const oldKey=process.env.RESEND_API_KEY;process.env.RESEND_API_KEY='';
  try{
