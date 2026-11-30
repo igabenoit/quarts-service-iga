@@ -1,3 +1,5 @@
+import {workflowState} from './onboarding/workflow.js';
+import {onboardingTasks} from './public/onboarding-tasks.js';
 import {installEmployeeAttachments} from './employee-attachments.js';
 import {originalName,installDocumentUploads,installDocumentUploadSchema} from './document-uploads.js';
 import {sendPrivateBytes} from './private-response.js';
@@ -5,6 +7,7 @@ import {installEmployeeDiscipline} from './employee-discipline.js';
 import {installTuacPostings} from './tuac-postings.js';
 import {installScheduleEmail} from './schedule-email.js';
 import {installTrainingTracker} from './training-tracker.js';
+import {createGoServiceOnboarding} from './go-service-onboarding.js';
 import {saveDirectionSignature} from './onboarding/ethics-source.js';
 import {ethicsSignatureExcerpt} from './onboarding/ethics-print.js';
 import {tuacPrintCopy} from './onboarding/tuac-print.js';
@@ -16,7 +19,7 @@ import express from 'express';
 import {randomUUID,createHash} from 'node:crypto';
 import {jsPDF} from 'jspdf';
 import {sstFileMime,sstDirectory} from './sst.js';
-import {registerRows} from './public/equipment-training-model.js';
+import {registerRows,effective,observationResult,isPractical} from './public/equipment-training-model.js';
 
 const BASE='/api/employee-files',CATEGORIES=['general','sst','rh','payroll','medical'];
 const LABELS={general:'Dossier général',sst:'Santé et sécurité',rh:'Ressources humaines',payroll:'Paie',medical:'Dossier médical'};
@@ -29,7 +32,7 @@ const date=v=>{if(!v)return null;if(typeof v!=='string'||!/^\d{4}-\d{2}-\d{2}$/.
 const today=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Toronto',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 const day=v=>v?new Date(v).toISOString().slice(0,10):null;
 const intersects=(a,b)=>a.some(x=>b.includes(Number(x)));
-const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){res.status(e.status||500).json({error:e.status?e.message:'Impossible de traiter le dossier. Réessayez sans fermer votre brouillon.'});}};
+const wrap=fn=>async(req,res)=>{try{await fn(req,res);}catch(e){if(!e.status)console.error(JSON.stringify({event:'employee_files_error',code:e.code||e.name,at:String(e.stack||'').split('\n').slice(1,3)}));res.status(e.status||500).json({error:e.status?e.message:'Impossible de traiter le dossier. Réessayez sans fermer votre brouillon.'});}};
 
 export const privacyBaseline={
   "status": "EFVP révisée le 14 novembre 2026 — constats techniques des 13 et 14 novembre; décisions organisationnelles et contractuelles restant à consigner.",
@@ -54,7 +57,7 @@ export const privacyBaseline={
   ]
 };
 
-export async function installEmployeeFiles(app,sourcePool,{managerAccess,employeePortal,sstService,vaultPool=null,trialPool=null,storageStatus={ready:false}}){
+export async function installEmployeeFiles(app,sourcePool,{managerAccess,employeePortal,sstService,syncTraining=async()=>{},vaultPool=null,trialPool=null,storageStatus={ready:false}}){
  const pool=vaultPool;
  if(pool && !process.env.VERCEL)await pool.query(`CREATE TABLE IF NOT EXISTS employee_file_grants(account_id BIGINT NOT NULL ,role TEXT NOT NULL,departments JSONB NOT NULL DEFAULT '[]',all_departments BOOLEAN NOT NULL DEFAULT FALSE,actor JSONB NOT NULL,updated_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),PRIMARY KEY(account_id,role));
  CREATE TABLE IF NOT EXISTS employee_file_templates(id UUID PRIMARY KEY,family_id UUID NOT NULL,version INTEGER NOT NULL,title TEXT NOT NULL,category TEXT NOT NULL,body TEXT NOT NULL,fields JSONB NOT NULL,departments JSONB NOT NULL,jobs JSONB NOT NULL,manager_assignable BOOLEAN NOT NULL,published BOOLEAN NOT NULL,actor JSONB NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp(),UNIQUE(family_id,version));
@@ -75,7 +78,7 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
  // Mount only after schema initialization succeeds, so startup can safely retry
  // in consultation-only mode without leaving a partially initialized router.
  const trialReminders=trialPool ? await installSingleTrial(app,trialPool,{managerAccess,wrap,date}) : undefined;
- app.use(BASE,(req,res,next)=>{if(pool||req.path==='/direction-signature'||['/state','/policy','/privacy','/training','/legacy','/access','/reconcile'].includes(req.path)&&(['GET'].includes(req.method)||req.path==='/reconcile'))return next();res.status(503).json({error:storageStatus.message||'Connectez le coffre documentaire canadien avant toute saisie.'});});
+ app.use(BASE,(req,res,next)=>{if(pool||req.method==='GET'&&req.path.startsWith('/training/')||req.path==='/direction-signature'||['/state','/policy','/privacy','/training','/legacy','/access','/reconcile'].includes(req.path)&&(['GET'].includes(req.method)||req.path==='/reconcile'))return next();res.status(503).json({error:storageStatus.message||'Connectez le coffre documentaire canadien avant toute saisie.'});});
  const transaction=async fn=>{const db=await pool.connect();try{await db.query('BEGIN');await db.query('SELECT pg_advisory_xact_lock(835109)');const r=await fn(db);await db.query('COMMIT');return r;}catch(e){await db.query('ROLLBACK');throw e;}finally{db.release();}};
  const event=(db,a,action,data,id=null)=>db.query('INSERT INTO employee_file_events(assignment_id,action,actor,data) VALUES($1,$2,$3,$4)',[id,action,json(a.audit),json(data)]);
  async function directory(){
@@ -114,11 +117,12 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
  const templates=async(db=pool)=>(await db.query('SELECT * FROM employee_file_templates ORDER BY created_at DESC')).rows;
  const latest=rows=>rows.filter(t=>!rows.some(n=>n.family_id===t.family_id&&n.version>t.version));
  const applies=(t,e)=>(!t.departments.length||intersects(t.departments,e.departments))&&(!t.jobs.length||t.jobs.some(j=>j.toLocaleLowerCase('fr-CA')===(e.jobTitle||'').toLocaleLowerCase('fr-CA')));
- const publicEmployee=e=>({key:e.key,name:e.name,active:e.active,departments:e.departments,jobTitle:e.jobTitle,source:e.source,matriculeStatus:e.issue||'Rapproché par matricule',issue:e.issue});
+ const publicEmployee=e=>({key:e.key,name:e.name,active:e.active,removedFromList:!!e.removedFromList,departments:e.departments,jobTitle:e.jobTitle,source:e.source,matriculeStatus:e.issue||'Rapproché par matricule',issue:e.issue});
  async function assignment(a,id,dir,db=pool,needsContent=true){if(!uuid(id))fail('Document inaccessible.',404);const row=(await db.query('SELECT a.*,a.due_date::text AS due_date,t.title,t.category,t.body,t.fields,t.family_id,t.version AS template_version FROM employee_file_assignments a JOIN employee_file_templates t ON t.id=a.template_id WHERE a.id=$1',[id])).rows[0];if(!row)fail('Document inaccessible.',404);const e=person(a,dir,row.employee_key);if(a.view==='sst'&&row.category!=='sst'||needsContent&&!content(a,e,row.category))fail('Seul le statut de cette pièce est accessible.',403);return {row,e};}
  async function originals(id,db=pool){return (await db.query('SELECT l.id AS link_id,l.reason,l.created_at AS linked_at,o.id,o.name,o.mime,o.size,o.sha256,o.provenance,o.document_date::text AS document_date,o.signature_kind,o.actor,o.created_at,o.sst_document_id FROM employee_file_links l JOIN employee_file_originals o ON o.id=l.original_id WHERE l.assignment_id=$1 ORDER BY l.created_at,l.id',[id])).rows;}
  async function state(a){
   const dir=await directory(),employees=dir.employees.filter(e=>visible(a,e)),byKey=new Map(employees.map(e=>[e.key,e]));
+  if(pool&&a.view!=='sst')await goService.sync(employees,dir);
   const receivedDocuments=[];
   if(trialPool && a.admin && a.view==='direction'){
    const owner=process.env.EMPLOYEE_TRIAL_DIRECTORY_KEY;
@@ -128,6 +132,8 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
    }
   }
   if(!pool)return {receivedDocuments,storage:storageStatus,view:a.view,views:a.views,identity:a.audit,canManage:a.admin&&a.view==='direction',invitationsEnabled:false,sensitiveCollectionEnabled:false,policyVersion:null,policyAcknowledged:true,employees:employees.map(publicEmployee),departments:dir.departments.filter(d=>a.admin||employees.some(e=>e.departments.includes(d.id))),assignments:[],missing:[],templates:[],exceptions:a.view==='direction'?employees.filter(e=>e.issue).map(publicEmployee):[]};
+  const removals=(await pool.query("SELECT DISTINCT ON (data->>'employeeKey') data->>'employeeKey' AS key,action FROM employee_file_events WHERE action IN ('employee.list.removed','employee.list.restored') AND data->>'employeeKey'=ANY($1::text[]) ORDER BY data->>'employeeKey',id DESC",[employees.map(e=>e.key)])).rows;
+  for(const row of removals){const employee=byKey.get(row.key);if(employee)employee.removedFromList=row.action==='employee.list.removed';}
   const allTemplates=await templates(),rows=(await pool.query('SELECT a.id,a.employee_key,a.template_id,a.workflow,a.due_date,a.status,a.version FROM employee_file_assignments a ORDER BY a.created_at DESC')).rows;
   const assignments=rows.filter(r=>byKey.has(r.employee_key)).flatMap(r=>{const t=allTemplates.find(t=>t.id===r.template_id),e=byKey.get(r.employee_key);if(a.view==='sst'&&t.category!=='sst')return [];const access=content(a,e,t.category);return [{...r,title:access?t.title:LABELS[t.category],category:t.category,access,template_id:access?r.template_id:null,due_date:day(r.due_date)}];});
   const selectedTemplates=latest(allTemplates).filter(t=>employees.some(e=>templateAllowed(a,t,e))||a.admin&&a.view==='direction').map(t=>({...t,actor:undefined}));
@@ -139,11 +145,14 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
   if(['gerant','direction'].includes(a.view)){
    const hires=(await sourcePool.query("SELECT 'store:'||id AS key FROM schedule_store_people WHERE onboarding_new AND service_employee_id IS NULL UNION ALL SELECT 'service:'||id FROM schedule_employees WHERE onboarding_new")).rows;
    for(const h of hires)if(byKey.has(h.key))onboarding[h.key]={invited:null,total:0,done:0};
-   const cases=(await pool.query('SELECT c.employee_key,c.invited_at,c.activity,c.due,c.completed_at,d.kind,d.original_id FROM onboarding_cases c LEFT JOIN onboarding_docs d USING(employee_key)')).rows;
+   const cases=(await pool.query('SELECT c.employee_key,c.invited_at,c.activity,c.due,c.completed_at,d.kind,d.original_id,d.draft FROM onboarding_cases c LEFT JOIN onboarding_docs d USING(employee_key)')).rows;
    for(const r of cases){
     if(!byKey.has(r.employee_key))continue;
     const entry=onboarding[r.employee_key]??={total:0,done:0};entry.invited=r.invited_at;
     if(r.kind){
+     const task=onboardingTasks([{kind:r.kind,original_id:r.original_id,...workflowState(r)}],a.view);
+     entry.needsDirection=!!entry.needsDirection||task.mine.length>0;
+     entry.awaitsEmployee=!!entry.awaitsEmployee||task.employee.length>0;
      entry.total++;
      if(r.original_id){
       entry.done++;
@@ -154,15 +163,29 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
   }
   return {receivedDocuments,onboarding,storage:storageStatus,view:a.view,views:a.views,identity:a.audit,canManage:a.admin&&a.view==='direction',invitationsEnabled:false,sensitiveCollectionEnabled:false,policyVersion:policy?.id||null,policyAcknowledged,employees:employees.map(publicEmployee),departments:deps,assignments,missing,templates:selectedTemplates,exceptions:a.view==='direction'?employees.filter(e=>e.issue).map(publicEmployee):[]};
  }
+ app.post(BASE+'/employees/:key/list-visibility',auth,origin,wrap(async(req,res)=>{
+  manage(req.ef);if(!pool)fail('Stockage des dossiers indisponible.',503);
+  const employee=person(req.ef,await directory(),req.params.key),body=req.body||{};
+  if(typeof body.removed!=='boolean'||body.confirmed!==true)fail('Confirmez le retrait ou la restauration.');
+  if(body.removed&&employee.active)fail('Seul un employé inactif peut être supprimé de la liste.',409);
+  await event(pool,req.ef,body.removed?'employee.list.removed':'employee.list.restored',{employeeKey:employee.key});
+  res.json({ok:true,removed:body.removed});
+ }));
  app.post(BASE+'/direction-signature',auth,origin,wrap(async(req,res)=>{
   manage(req.ef);
   await saveDirectionSignature(req.body?.strokes,req.ef.audit);
   res.json({ok:true});
  }));
- const reminders=await installOnboarding(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,person,content,saveOriginal,publishedPolicy,date,synthetic:storageStatus.synthetic,event});
+ const goService=createGoServiceOnboarding({pool,sourcePool,directory,transaction});
+ const reminders=await installOnboarding(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,person,content,saveOriginal,publishedPolicy,date,synthetic:storageStatus.synthetic,event,goService});
  await installEmployeeDiscipline(app,{pool,auth,origin,wrap,transaction,directory,person,event,date});
  await installTuacPostings(app,{pool,auth,origin,wrap,transaction,directory});
  await installTrainingTracker(app,{pool,sourcePool,auth,origin,wrap,transaction,directory,date});
+ app.get(BASE+'/go-service/:key',auth,wrap(async(req,res)=>{
+  const e=person(req.ef,await directory(),req.params.key);
+  if(!content(req.ef,e,'general'))fail('Formation inaccessible.',403);
+  res.json(await goService.read(e,{manager:req.ef.view!=='employe',canSend:req.ef.admin&&req.ef.view==='direction'}));
+ }));
  installEmployeeAttachments(app,{pool,auth,origin,wrap,transaction,directory,person,saveOriginal,event});
  installScheduleEmail(app,{pool,sourcePool,auth,origin,wrap,transaction,directory});
  app.get(BASE+'/state',auth,wrap(async(req,res)=>res.json(await state(req.ef))));
@@ -252,8 +275,45 @@ export async function installEmployeeFiles(app,sourcePool,{managerAccess,employe
  }));
  app.get(BASE+'/legacy',auth,wrap(async(req,res)=>{manage(req.ef);const dir=await directory(),rows=(await sourcePool.query("SELECT d.id,d.name,d.created_at,r.id AS record_id,r.title,r.employee_key,r.event_date FROM sst_documents d JOIN sst_records r ON r.id=d.record_id WHERE r.kind='training' AND r.employee_key IS NOT NULL AND r.archived_at IS NULL AND d.archived_at IS NULL ORDER BY d.created_at DESC")).rows;res.json({candidates:rows.filter(r=>dir.employees.some(e=>e.key===r.employee_key)).map(r=>({...r,event_date:day(r.event_date)}))});}));
  app.post(BASE+'/assignments/:id/link-sst',auth,origin,wrap(async(req,res)=>{manage(req.ef);const dir=await directory();await transaction(async db=>{const {row,e}=await assignment(req.ef,req.params.id,dir,db);if(row.category!=='sst'||row.version!==req.body.version||!uuid(req.body.documentId)||req.body.confirmed!==true)fail('Confirmez la classification SST et la version de la fiche.');const d=(await sourcePool.query("SELECT d.*,r.event_date FROM sst_documents d JOIN sst_records r ON r.id=d.record_id WHERE d.id=$1 AND r.employee_key=$2 AND r.kind='training' AND d.archived_at IS NULL AND r.archived_at IS NULL",[req.body.documentId,e.key])).rows[0];if(!d)fail('Original SST introuvable pour cet employé.',404);const original=await saveOriginal(db,req.ef,e,'sst',Buffer.from(d.data),{sstId:d.id,name:d.name,mime:d.mime,documentDate:day(d.event_date),provenance:'Original du portail SST · '+d.id,signatureKind:'legacy_unverified'});await link(db,req.ef,row,original,'Pièce existante reliée, signature à examiner','review');});res.json({ok:true});}));
- app.get(BASE+'/training',auth,wrap(async(req,res)=>{const a=req.ef,dir=await directory(),allowed=dir.employees.filter(e=>visible(a,e)&&content(a,e,'sst')),entries=JSON.parse(json((await sourcePool.query('SELECT * FROM sst_visible_training_entries ORDER BY created_at,id')).rows)),equipment=(await sourcePool.query("SELECT id,title FROM sst_records WHERE kind='equipment'")).rows;
-  const rows=registerRows(entries).filter(r=>allowed.some(e=>e.key===r.employeeKey)).map(r=>({employeeKey:r.employeeKey,equipmentId:r.equipmentId,equipment:equipment.find(e=>e.id===r.equipmentId)?.title||'Équipement',task:r.task,result:r.result,documents:r.documents.length}));res.json({rows});}));
+ async function trainingData(a){
+  const dir=await directory(),allowed=dir.employees.filter(e=>visible(a,e)&&content(a,e,'sst'));
+  const entries=JSON.parse(json((await sourcePool.query('SELECT * FROM sst_visible_training_entries ORDER BY created_at,id')).rows));
+  const equipment=(await sourcePool.query("SELECT id,title,department_id FROM sst_records WHERE kind='equipment'")).rows;
+  return {allowed,entries,equipment,departments:dir.departments};
+ }
+ app.get(BASE+'/training',auth,wrap(async(req,res)=>{
+  await syncTraining();
+  const {allowed,entries,equipment}=await trainingData(req.ef),live=effective(entries);
+  const rows=registerRows(entries).filter(r=>allowed.some(e=>e.key===r.employeeKey)).map(r=>({...r,equipment:equipment.find(e=>e.id===r.equipmentId)?.title||'Équipement'}));
+  for(const form of live.filter(e=>e.kind==='training_form'))for(const employeeKey of form.data.employeeKeys)for(const task of form.data.tasks){
+   if(!allowed.some(e=>e.key===employeeKey))continue;
+   let row=rows.find(r=>r.employeeKey===employeeKey&&r.equipmentId===form.equipment_id&&r.task===task);
+   if(!row){row={employeeKey,equipmentId:form.equipment_id,equipment:equipment.find(e=>e.id===form.equipment_id)?.title||'Équipement',task,result:'À vérifier'};rows.push(row);}
+   row.form=form;
+  }
+  const assignments=(await sourcePool.query('SELECT a.*,r.task,r.equipment_id,r.department_id,r.active AS rule_active FROM sst_training_assignments a JOIN sst_training_rules r ON r.id=a.rule_id')).rows;
+  for(const a of assignments){const employee=allowed.find(e=>e.key===a.employee_key);if(!employee||!a.rule_active||!employee.active||!employee.departments.includes(Number(a.department_id)))continue;if(!rows.some(r=>r.employeeKey===a.employee_key&&r.equipmentId===a.equipment_id&&r.task===a.task))rows.push({employeeKey:a.employee_key,equipmentId:a.equipment_id,equipment:equipment.find(e=>e.id===a.equipment_id)?.title||'Équipement',task:a.task,result:'À vérifier'});}
+  const documents=(await sourcePool.query('SELECT id,name FROM sst_visible_documents WHERE archived_at IS NULL')).rows;
+  res.json({rows:rows.filter(r=>!req.query.employeeKey||r.employeeKey===req.query.employeeKey).map(r=>{
+   const f=r.form,d=f?.data,session=r.sessions?.filter(e=>e.kind==='session').at(-1),attended=session?.data.attendance?.some(a=>a.employeeKey===r.employeeKey&&a.status==='confirmed'),proofs=live.filter(e=>e.kind==='evidence'&&e.equipment_id===r.equipmentId&&e.data.employeeKeys.includes(r.employeeKey)&&e.data.tasks.includes(r.task));
+   const links=proofs.map(e=>({entryId:e.id,documentId:e.data.documentId}));if(d?.paper)links.push({entryId:f.id,documentId:d.paper.documentId});
+   const unique=[...new Map(links.map(p=>[p.documentId,p])).values()].filter(p=>documents.some(x=>x.id===p.documentId));
+   return {employeeKey:r.employeeKey,equipmentId:r.equipmentId,equipment:r.equipment,task:r.task,result:f&&isPractical(f)?observationResult(f):r.result,date:d?.date||session?.data.date||'',status:d?.status==='completed'?'Terminée':d?.date>today()?'Planifiée':f?'Brouillon':session?(attended?'Donnée':'Présence à confirmer'):'À commencer',formId:f?.id||null,documents:unique.length,proofs:unique.map(p=>({...p,name:documents.find(x=>x.id===p.documentId).name}))};
+  })});
+ }));
+ app.get(BASE+'/training/forms/:id',auth,wrap(async(req,res)=>{
+  const {allowed,entries,equipment,departments}=await trainingData(req.ef),form=effective(entries).find(e=>e.id===req.params.id&&e.kind==='training_form');
+  const employee=form&&allowed.find(e=>form.data.employeeKeys.includes(e.key));if(!employee)fail('Formation inaccessible.',404);
+  const device=equipment.find(e=>e.id===form.equipment_id)||{title:'Équipement'},guides=entries.filter(e=>['guide','procedure'].includes(e.kind)&&e.equipment_id===form.equipment_id&&e.id===(form.data.guideRevision||form.data.procedureId));
+  res.json({data:form.data,equipment:device,employeeName:employee.name,task:form.data.tasks.join(' · '),department:departments.find(d=>Number(d.id)===Number(device.department_id))?.name||'',guides,entryId:form.id});
+ }));
+ app.get(BASE+'/training/:entryId/documents/:documentId',auth,wrap(async(req,res)=>{
+  if(!uuid(req.params.entryId)||!uuid(req.params.documentId))fail('Preuve de formation inaccessible.',404);
+  const {allowed,entries}=await trainingData(req.ef),entry=entries.find(e=>e.id===req.params.entryId);
+  if(!entry||!entry.data.employeeKeys.some(k=>allowed.some(e=>e.key===k))||!(entry.kind==='evidence'&&entry.data.documentId===req.params.documentId||entry.kind==='training_form'&&(entry.data.paper?.documentId===req.params.documentId||entries.some(g=>['guide','procedure'].includes(g.kind)&&g.equipment_id===entry.equipment_id&&g.id===(entry.data.guideRevision||entry.data.procedureId)&&g.data.documentId===req.params.documentId))))fail('Preuve de formation inaccessible.',404);
+  const doc=(await sourcePool.query('SELECT name,mime,data FROM sst_visible_documents WHERE id=$1 AND archived_at IS NULL',[req.params.documentId])).rows[0];if(!doc)fail('Document introuvable.',404);
+  res.set('X-Content-Type-Options','nosniff').type(doc.mime).send(Buffer.from(doc.data));
+ }));
  app.get(BASE+'/access',auth,wrap(async(req,res)=>{manage(req.ef);const accounts=(await sourcePool.query('SELECT id,name,active FROM schedule_manager_accounts ORDER BY name')).rows,grants=pool?(await pool.query('SELECT account_id,role,departments,all_departments,updated_at FROM employee_file_grants')).rows:[];res.json({accounts,grants});}));
  app.post(BASE+'/access',auth,origin,wrap(async(req,res)=>{manage(req.ef);const b=req.body||{},dir=await directory();if(!['rh','payroll','medical','sst'].includes(b.role)||!Number.isSafeInteger(b.accountId)||!Array.isArray(b.departments)||b.departments.some(id=>!dir.departments.some(d=>d.id===id))||typeof b.allDepartments!=='boolean'||typeof b.revoke!=='boolean')fail('Vérifiez le rôle et son périmètre.');if(!b.revoke&&!b.allDepartments&&!b.departments.length)fail('Choisissez les départements autorisés.');if(!(await sourcePool.query('SELECT id FROM schedule_manager_accounts WHERE id=$1 AND active',[b.accountId])).rows.length)fail('Compte actif introuvable.');await transaction(async db=>{if(b.revoke)await db.query('DELETE FROM employee_file_grants WHERE account_id=$1 AND role=$2',[b.accountId,b.role]);else await db.query('INSERT INTO employee_file_grants(account_id,role,departments,all_departments,actor) VALUES($1,$2,$3,$4,$5) ON CONFLICT(account_id,role) DO UPDATE SET departments=EXCLUDED.departments,all_departments=EXCLUDED.all_departments,actor=EXCLUDED.actor,updated_at=clock_timestamp()',[b.accountId,b.role,json(b.departments),b.allDepartments,json(req.ef.audit)]);await event(db,req.ef,'access.changed',b);});res.json({ok:true});}));
  app.post(BASE+'/reconcile',auth,origin,wrap(async(req,res)=>{manage(req.ef);const dir=await directory(),rows=req.body?.rows;if(!Array.isArray(rows)||rows.length>1000)fail('Maximum : 1 000 lignes.');const counts=new Map();for(const r of rows)counts.set(r.matricule,(counts.get(r.matricule)||0)+1);const result=rows.map((r,i)=>{const m=typeof r.matricule==='string'?r.matricule:'',matches=dir.employees.filter(e=>e.matricule===m);let issue=!/^\d{6}$/.test(m)?'Matricule manquant ou invalide':counts.get(m)>1?'Matricule en double dans le fichier':matches.length!==1?'Matricule absent ou ambigu dans le personnel':matches[0].issue;if(!issue&&str(r.nom)&&str(r.nom).normalize('NFC').toLocaleLowerCase('fr-CA')!==matches[0].name.normalize('NFC').toLocaleLowerCase('fr-CA'))issue='Le nom diffère : vérification par la direction';return {line:i+2,name:str(r.nom,180),employeeKey:issue?null:matches[0].key,matchedName:issue?'':matches[0].name,status:issue?'À corriger':'Rapproché',issue:issue||''};});res.json({rows:result,changed:0});}));

@@ -22,30 +22,49 @@ export function validateTrainingEntry(body,context){
  d.enteredBy=enteredBy;
  const document=id=>{const doc=documents.find(x=>x.id===id&&!x.archived_at);if(!doc)fail('Choisissez un original accessible dans la bibliothèque.');return doc;};
  const procedure=id=>{const p=entries.find(x=>x.id===id&&['guide','procedure'].includes(x.kind)&&x.equipment_id===equipment.id);if(!p||tasks.some(t=>!p.data.tasks.includes(t)))fail('Choisissez la fiche de référence ou la procédure couvrant les tâches de cet équipement.');if(!equipment.fields?.model||p.data.model!==equipment.fields.model)fail('Le modèle de l’équipement diffère de la procédure. Vérifiez la fiche équipement.');return p;};
+ if(kind==='training_form'&&b.paperEvidenceId){
+  const prior=entries.find(e=>e.id===body.supersedes&&e.kind==='training_form'&&e.equipment_id===equipment.id);
+  if(!prior||prior.data.status!=='draft'||b.status!=='completed'||b.paperVerified!==true)fail('Choisissez un brouillon et vérifiez la fiche papier signée.');
+  if(!isDeepStrictEqual(employeeKeys,prior.data.employeeKeys)||!isDeepStrictEqual(tasks,prior.data.tasks))fail('La fiche signée doit conserver la personne et les tâches du brouillon.');
+  const evidence=entries.find(e=>e.id===b.paperEvidenceId&&e.kind==='evidence'&&e.equipment_id===equipment.id&&!entries.some(x=>x.supersedes===e.id));
+  if(!evidence||!isDeepStrictEqual(evidence.data.employeeKeys,employeeKeys)||!isDeepStrictEqual(evidence.data.tasks,tasks)||evidence.data.date!==prior.data.date)fail('La pièce doit correspondre à la personne, aux tâches et à la date du brouillon.');
+  const doc=document(evidence.data.documentId);
+  if(!['application/pdf','image/jpeg','image/png','image/webp'].includes(doc.mime))fail('Joignez une copie PDF ou une image de la fiche signée.');
+  past(prior.data.date);text(prior.data.trainer,'formateur',120);
+  const employeeDate=past(b.employeeDate),trainerDate=past(b.trainerDate);
+  if(employeeDate<prior.data.date||trainerDate<prior.data.date)fail('Les signatures doivent suivre la formation.');
+  const snapshot=structuredClone(prior.data);
+  snapshot.status='completed';snapshot.enteredBy=enteredBy;snapshot.employeeDate=employeeDate;snapshot.trainerDate=trainerDate;
+  snapshot.paper={evidenceId:evidence.id,documentId:doc.id,name:doc.name,sha256:doc.sha256,verified:true};
+  return {kind,data:snapshot};
+ }
+ if(kind==='training_form'&&b.paper)fail('Une fiche papier signée est conservée dans sa version originale.');
  if(kind==='training_form'){
-  if(tasks.length!==1||employeeKeys.length!==1)fail('Un formulaire porte sur une personne et une tâche.');
+  if(employeeKeys.length!==1||tasks.length!==1&&b.formStyle!=='checklist')fail('Un formulaire porte sur une personne et un équipement.');
   if(!['draft','completed'].includes(b.status))fail('État du formulaire invalide.');
   if(b.guideRevision){
    const prior=entries.find(e=>e.id===body.supersedes);
-   const guide=entries.find(e=>e.id===b.guideRevision&&e.kind==='guide'&&e.equipment_id===equipment.id&&e.data.tasks.includes(tasks[0]));
+   const guide=entries.find(e=>e.id===b.guideRevision&&e.kind==='guide'&&e.equipment_id===equipment.id&&tasks.every(t=>e.data.tasks.includes(t)));
    if(!guide||(!documents.some(d=>d.id===guide.data.documentId&&!d.archived_at)&&prior?.data.guideRevision!==b.guideRevision))fail('La fiche de référence a changé. Actualisez le registre.',409);
    d.guideRevision=b.guideRevision;
   }
+  const simple=b.formStyle==='checklist';if(simple)d.formStyle='checklist';
   const issues=trainingFormIssues(b,b.status);if(issues.length)throw Object.assign(Error('Complétez les champs indiqués. Votre formulaire peut être conservé en brouillon.'),{status:400,fields:issues});
   const completed=b.status==='completed',signatures=normalizeTrainingSignatures(b.signatures);
   // A draft may contain planned dates. Check the chronology of the evidence at finalization.
   const formDate=value=>completed&&value?past(value):day(value,false);
   for(const k of ['explained','demonstrated','practiced','questions']){if(typeof b[k]!=='boolean')fail('Cochez les activités réalisées.');d[k]=b[k];}
-  Object.assign(d,{status:b.status,date:day(b.date,false),trainer:text(b.trainer||'','formateur',120,completed),content:text(b.content||'','contenu réellement enseigné',6000,completed),reference:text(b.reference||'','document ou méthode utilisé',1000,completed),version:text(b.version||'','version',100,false),procedureId:'',observationDate:formDate(b.observationDate),supervisor:text(b.supervisor||'','superviseur',120,false),points:[],note:text(b.note||'','notes',3000,false),immediate:text(b.immediate||'','mesure immédiate',3000,false),owner:text(b.owner||'','responsable',120,false),dueDate:day(b.dueDate,false),signatures,employeeDate:formDate(b.employeeDate),trainerDate:formDate(b.trainerDate)});
+  Object.assign(d,{status:b.status,date:day(b.date,false),trainer:text(b.trainer||'','formateur',120,completed),content:text(b.content||'','contenu réellement enseigné',6000,false),reference:text(b.reference||'','document ou méthode utilisé',1000,completed),version:text(b.version||'','version',100,false),procedureId:'',observationDate:formDate(b.observationDate),supervisor:text(b.supervisor||'','superviseur',120,false),points:[],note:text(b.note||'','notes',3000,false),immediate:text(b.immediate||'','mesure immédiate',3000,false),owner:text(b.owner||'','responsable',120,false),dueDate:day(b.dueDate,false),signatures,employeeDate:formDate(b.employeeDate),trainerDate:formDate(b.trainerDate)});
+  if(simple){d.observationDate=d.date;d.supervisor=d.trainer;}
   if(completed&&d.date>localDay(new Date()))fail('Cette formation est prévue dans le futur. Enregistrez le brouillon et finalisez-le après la formation.');
   if(completed&&!d.date)fail('Indiquez la date réelle de formation.');
   for(const [key,date] of [['employee',d.employeeDate],['trainer',d.trainerDate]]){
    if(completed&&!signatures[key].length)fail('Les deux signatures sont requises pour finaliser.');
    if(completed&&(!date||date<d.date))fail('Date de signature requise, au plus tôt à la date de formation.');
   }
-  if(b.procedureId){const p=procedure(b.procedureId),criteria=p.data.criteria.filter(c=>c.task===tasks[0]);
+  if(b.procedureId){const p=procedure(b.procedureId),criteria=p.data.criteria.filter(c=>tasks.includes(c.task));
    if(!Array.isArray(b.points)||b.points.length!==criteria.length||new Set(b.points.map(x=>x.id)).size!==criteria.length)fail('Renseignez tous les critères de cette procédure.');
-   d.procedureId=p.id;d.points=criteria.map(c=>{const x=b.points.find(x=>x.id===c.id);if(!x||!['ok','review','unobserved'].includes(x.result))fail('Résultat pratique invalide.');return {...c,result:x.result,note:text(x.note||'','note',1500,false)};});
+   d.procedureId=p.id;d.points=criteria.map(c=>{const x=b.points.find(x=>x.id===c.id);if(!x||!(simple?['ok','unobserved']:['ok','review','unobserved']).includes(x.result))fail('Résultat pratique invalide.');return {...c,result:x.result,note:text(x.note||'','note',1500,false)};});
    if(completed&&d.points.some(x=>x.result!=='unobserved')&&(!d.observationDate||!d.supervisor))fail('Date réelle et superviseur requis pour les points observés.');
    if(completed&&d.points.some(x=>x.result==='review')&&(!d.immediate||!d.owner||!d.dueDate))fail('Précisez la mesure immédiate, le responsable et la date de suivi.');
    if(completed&&d.points.some(x=>x.result!=='unobserved')&&[d.employeeDate,d.trainerDate].some(date=>date<d.observationDate))fail('Les signatures doivent suivre les observations consignées.');
@@ -105,7 +124,7 @@ export function validateTrainingEntry(body,context){
  return {kind,data:d};
 }
 
-function kindDraftReason(prior,body,value){return prior.kind==='training_form'&&prior.data.status==='draft'?(text(body.correctionReason||'','motif de correction',2000,false)|| (value.data.status==='completed'?'Finalisation du brouillon':'Mise à jour du brouillon')):text(body.correctionReason,'motif de correction',2000);}
+export function kindDraftReason(prior,body,value){return prior.kind==='training_form'&&prior.data.status==='draft'?(text(body.correctionReason||'','motif de correction',2000,false)|| (value.data.status==='completed'?'Finalisation du brouillon':'Mise à jour du brouillon')):text(body.correctionReason,'motif de correction',2000);}
 
 export async function installEquipmentTraining(app,pool,service){
  const {access,origin,route,directory}=service;
@@ -163,7 +182,7 @@ export async function installEquipmentTraining(app,pool,service){
    const requestedReason=previous?kindDraftReason(previous,b,v):(b.correctionReason||'').trim();
    const duplicate=entries.find(e=>e.id===b.id);
    if(duplicate){if(duplicate.kind!==v.kind||duplicate.equipment_id!==b.equipmentId||!isDeepStrictEqual(duplicate.data,v.data)||duplicate.supersedes!==(b.supersedes||null)||duplicate.correction_reason!==requestedReason)fail('Identifiant déjà utilisé pour une autre saisie.',409);await db.query('COMMIT');return res.json({entry:duplicate,replayed:true});}
-   let reason='';if(b.supersedes){const prior=entries.find(e=>e.id===b.supersedes);if(!prior||prior.kind!==v.kind||prior.equipment_id!==b.equipmentId)fail('Original introuvable.');if(entries.some(e=>e.supersedes===prior.id))fail('Cette entrée a déjà été corrigée. Rechargez le registre.',409);if(['guide','procedure','confirmation','assignment'].includes(v.kind))fail('Ajoutez une nouvelle version ou une nouvelle affectation.');if(JSON.stringify(prior.data.tasks)!==JSON.stringify(v.data.tasks)||JSON.stringify(prior.data.employeeKeys)!==JSON.stringify(v.data.employeeKeys))fail('Une correction conserve les personnes et tâches originales.');if(v.kind==='training_form'){const clean=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!['signatures','status','enteredBy',...(prior.data.status==='draft'?['date','observationDate','dueDate','employeeDate','trainerDate']:[])].includes(k)));if(!isDeepStrictEqual(clean(prior.data),clean(v.data)))for(const key of ['employee','trainer'])if(v.data.signatures[key].length&&isDeepStrictEqual(v.data.signatures[key],prior.data.signatures[key]))fail('Le contenu a changé : recueillez de nouvelles signatures.');}reason=kindDraftReason(prior,b,v);}
+   let reason='';if(b.supersedes){const prior=entries.find(e=>e.id===b.supersedes);if(!prior||prior.kind!==v.kind||prior.equipment_id!==b.equipmentId)fail('Original introuvable.');if(entries.some(e=>e.supersedes===prior.id))fail('Cette entrée a déjà été corrigée. Rechargez le registre.',409);if(['guide','procedure','confirmation','assignment'].includes(v.kind))fail('Ajoutez une nouvelle version ou une nouvelle affectation.');const expandsDraft=v.kind==='training_form'&&v.data.formStyle==='checklist'&&prior.data.status==='draft'&&!Object.values(prior.data.signatures||{}).some(s=>s.length)&&prior.data.tasks.every(t=>v.data.tasks.includes(t));if((JSON.stringify(prior.data.tasks)!==JSON.stringify(v.data.tasks)&&!expandsDraft)||JSON.stringify(prior.data.employeeKeys)!==JSON.stringify(v.data.employeeKeys))fail('Une correction conserve les personnes et tâches originales.');if(v.kind==='training_form'){const clean=x=>Object.fromEntries(Object.entries(x).filter(([k])=>!['signatures','status','enteredBy',...(prior.data.status==='draft'?['date','observationDate','dueDate','employeeDate','trainerDate']:[])].includes(k)));if(!isDeepStrictEqual(clean(prior.data),clean(v.data)))for(const key of ['employee','trainer'])if(v.data.signatures[key].length&&isDeepStrictEqual(v.data.signatures[key],prior.data.signatures[key]))fail('Le contenu a changé : recueillez de nouvelles signatures.');}reason=kindDraftReason(prior,b,v);}
    const actor=req.sstIdentity||{kind:'admin',name:req.sstActor};
    const entry=(await db.query('INSERT INTO sst_training_entries(id,equipment_id,kind,data,actor,supersedes,correction_reason) VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING *',[b.id,b.equipmentId,v.kind,JSON.stringify(v.data),JSON.stringify(actor),b.supersedes||null,reason])).rows[0];
    await db.query('INSERT INTO sst_events(record_id,actor,action,before_value,after_value) VALUES($1,$2,$3,$4,$5)',[b.equipmentId,req.sstActor,b.supersedes?'equipment_training.corrected':'equipment_training.'+v.kind,b.supersedes?JSON.stringify(entries.find(e=>e.id===b.supersedes)):null,JSON.stringify(entry)]);

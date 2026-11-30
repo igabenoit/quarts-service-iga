@@ -46,3 +46,6 @@ form.onsubmit=async event=>{
   }catch(error){announce(error.message||'Envoi non confirmé. Réessayez avec le même bouton.','error');}
   finally{busy=false;lock();send.textContent=attempt?.sent?'Vérifier la confirmation':'Vérifier ou réessayer l’envoi';}
 };
+
+$('#formMailShortcut').onclick=()=>{$('#envoyer-formulaire').open=true;};
+if(location.hash==='#envoyer-formulaire'||attempt)$('#envoyer-formulaire').open=true;

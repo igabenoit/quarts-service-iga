@@ -1,6 +1,8 @@
+import {employeeDossierUrl} from './employee-return.js';
 import {buildPersonalInformation} from './accueil-renseignements.js';
 import {configureTuacFields} from './tuac-phone.js';
 import {renderEmployeeProgress} from './accueil-progress.js';
+import {goServiceHTML} from './go-service-panel.js';
 import {buildRetirement} from './accueil-retraite.js';
 import {buildEmergency} from './accueil-urgence.js';
 import {buildSst} from './accueil-sst.js';
@@ -10,26 +12,34 @@ import {sstWelcomeTitle,sstWelcomeSubtitle,sstWelcomeInstructions} from './onboa
 const token=location.hash.slice(1);
 const onsite=new URLSearchParams(location.search).has('sur-place');
 const localParams=new URLSearchParams(location.hash.slice(1));
+const onsiteView=new URLSearchParams(location.search).get('vue')==='gerant'?'gerant':'direction';
+const trainingReturn=new URLSearchParams(location.search).get('retour')==='formations';
+const onsiteReturn=()=>trainingReturn?'/formations?volet=sst':employeeDossierUrl(localParams.get('key'),onsiteView);
 const list=document.querySelector('#list'),editor=document.querySelector('#editor'),status=document.querySelector('#status');
+let dirty=false;
+editor.addEventListener('input',()=>{dirty=true;});
+window.addEventListener('beforeunload',event=>{if(onsite&&dirty){event.preventDefault();event.returnValue='';}});
+function saved(state){dirty=false;if(onsite){location.assign(onsiteReturn());return;}show(state);}
 const node=(tag,text)=>{const el=document.createElement(tag);if(text)el.textContent=text;return el;};
 async function call(action,body={}){
- const url=onsite?'/api/employee-files/onboarding/sur-place/'+action+'?'+new URLSearchParams({key:localParams.get('key'),view:'direction'}):'/api/accueil-employe/'+action;
+ const url=onsite?'/api/employee-files/onboarding/sur-place/'+action+'?'+new URLSearchParams({key:localParams.get('key'),view:onsiteView}):'/api/accueil-employe/'+action;
  if(onsite)body.kind=localParams.get('kind');
  const r=await fetch(url,{method:'POST',cache:'no-store',credentials:onsite?'same-origin':'omit',headers:{'Content-Type':'application/json','X-Employee-Files':'1',...(onsite?{}:{Authorization:'Bearer '+token})},body:JSON.stringify(body)});
  if(action==='lecture'&&r.ok)return r.blob();
- const result=await r.json();if(!r.ok)throw Error(result.error);return result;
+ const result=await r.json();if(!r.ok){const error=Error(result.error);error.status=r.status;throw error;}return result;
 }
 function show(state){
  list.replaceChildren();editor.replaceChildren();
  if(onsite){
   document.querySelector('h1').textContent=state.employee;
-  const back=node('a','← Formulaires');back.href='/dossiers-employes?vue=direction#formulaires';list.append(back);
+  const back=node('a',trainingReturn?'← Retour au suivi SST':'← Retour au dossier de '+state.employee);back.href=onsiteReturn();back.onclick=event=>{if(dirty&&!confirm('Quitter sans enregistrer votre section?'))event.preventDefault();else dirty=false;};list.append(back);
   const d=state.documents[0];
   if(!d.done){openForm(state,d);return;}
   list.append(node('p',d.title+' · PDF signé et classé.'));
-  const link=node('a','Ouvrir et imprimer le PDF signé');link.href='/lecture-pdf.html#'+new URLSearchParams({id:d.originalId,view:'direction',key:localParams.get('key')});list.append(link);return;
+  const link=node('a','Ouvrir et imprimer le PDF signé');link.href='/lecture-pdf.html#'+new URLSearchParams({id:d.originalId,view:onsiteView,key:localParams.get('key')});list.append(link);return;
  }
  list.append(node('p','Échéance · '+String(state.due).slice(0,10)));
+ const training=node('div');training.innerHTML=goServiceHTML(state.goService);list.append(training);
  if(state.documents.some(d=>['sst','sst_general'].includes(d.kind)&&!d.employeeSigned&&!d.done)){
   const reminder=node('div'),subtitle=node('p');reminder.className='banner';subtitle.append(node('strong',sstWelcomeSubtitle));reminder.append(node('strong',sstWelcomeTitle),subtitle,node('p',sstWelcomeInstructions));list.append(reminder);
  }
@@ -41,7 +51,7 @@ function openForm(state,d){
  if(d.kind==='tuac')form.append(node('p','Une seule signature remplit les trois fiches. Pour imprimer, chargez la feuille originale des TUAC et choisissez Lettre, recto, taille réelle (100 %).'));
  if(d.awaitingDirection){
   form.append(node('p','L’employé a signé sa partie. Ses renseignements et sa signature sont verrouillés; complétez uniquement votre section.'));
-  const original=node('a','Voir la partie signée par l’employé');original.href='/lecture-pdf.html#'+new URLSearchParams({id:d.employeeOriginalId,view:'direction',key:localParams.get('key')});original.target='_blank';original.rel='noopener';form.append(original);
+  const original=node('a','Voir la partie signée par l’employé');original.href='/lecture-pdf.html#'+new URLSearchParams({id:d.employeeOriginalId,view:onsiteView,key:localParams.get('key')});original.target='_blank';original.rel='noopener';form.append(original);
  }
  const fields=new Map(), labels={Emploi:'Date d’emploi',Signature:'Date de signature',Naissance:'Date de naissance',Indicatif:'Indicatif régional (3 chiffres)',Téléphone:'Téléphone (7 chiffres)',Rue:'Numéro et rue',Appartement:'Appartement (facultatif)'};
  if(['renseignements','retraite','tuac'].includes(d.kind)&&onsite){
@@ -50,13 +60,13 @@ function openForm(state,d){
   else{const label=node('label','Date d’emploi · Direction seulement'),input=node('input');input.type='date';input.required=true;input.value=d.draft.Emploi||'';label.append(input);form.append(label);fields.set('Emploi',input);}
   const check=node('input');check.type='checkbox';const consent=node('label');consent.append(check,' J’ai pris connaissance de la politique de confidentialité.');
   const privacy=node('details');privacy.append(node('summary','Politique de confidentialité'),node('p',state.policy.text));form.append(privacy,consent);
-  const save=node('button',d.awaitingDirection?'Finaliser le document':'Enregistrer la section direction');save.type='button';form.append(save);
+  const save=node('button',d.awaitingDirection?'Finaliser et revenir au dossier':'Enregistrer et revenir au dossier');save.type='button';form.append(save);
   const next=node('p'),invitation=node('a','Choisir les documents à envoyer à cet employé');
   invitation.href='/dossiers-employes?vue=direction#dossiers/'+localParams.get('key');next.append(invitation);form.append(next);
   save.onclick=async()=>{
    if(!check.checked){status.textContent='Veuillez confirmer la lecture de la politique.';return;}
    if(!form.reportValidity())return;save.disabled=true;
-   try{const result=await call(d.awaitingDirection?'finalize':'save',{kind:d.kind,version:d.version,policy:state.policy.id,answers:Object.fromEntries([...fields].map(([key,input])=>[key,input.value]))});show(result);status.textContent=d.awaitingDirection?'Document finalisé. La partie signée de l’employé est conservée.':'Section direction enregistrée.';}catch(error){status.textContent=error.message;}finally{save.disabled=false;}
+   try{const result=await call(d.awaitingDirection?'finalize':'save',{kind:d.kind,version:d.version,policy:state.policy.id,answers:Object.fromEntries([...fields].map(([key,input])=>[key,input.value]))});saved(result);status.textContent=d.awaitingDirection?'Document finalisé. La partie signée de l’employé est conservée.':'Section direction enregistrée.';}catch(error){status.textContent=error.message;}finally{save.disabled=false;}
   };
   form.onsubmit=e=>e.preventDefault();return;
  }
@@ -117,10 +127,22 @@ function openForm(state,d){
   const eraseSupervisor=node('button','Effacer la signature du responsable');eraseSupervisor.type='button';eraseSupervisor.onclick=()=>{painter.clearRect(0,0,800,200);supervisorStrokes=[];};form.append(eraseSupervisor);
  }
  for(const [action,title] of [['save','Enregistrer et reprendre plus tard'],[d.awaitingDirection?'finalize':'sign',d.awaitingDirection?'Finaliser le document':d.directionRequired?'Signer ma partie':'Signer et classer le PDF']]){
-  const b=node('button',title);b.type='button';form.append(b);
+  const b=node('button',onsite?((action==='save'?'Enregistrer':'Finaliser')+(trainingReturn?' et revenir au suivi SST':' et revenir au dossier')):title);b.type='button';form.append(b);
   b.onclick=async()=>{if(!check.checked){status.textContent='Veuillez confirmer la lecture de la politique.';return;}prepareTuac?.();if(action!=='save'){validateRetirement?.();validateEmergency?.();if(!form.reportValidity())return;}
-   b.disabled=true;try{const result=await call(action,{kind:d.kind,version:d.version,policy:state.policy.id,answers:Object.fromEntries([...fields].filter(([,i])=>!i.matches(':disabled')).map(([k,i])=>[k,i.type==='checkbox'?(i.checked?'yes':'no'):i.value])),strokes:action==='sign'?strokes:[],supervisorStrokes:action!=='save'?supervisorStrokes:[]});show(result);status.textContent=action==='save'?'Brouillon enregistré.':result.documents.find(doc=>doc.kind===d.kind)?.awaitingDirection?'Votre partie est signée. La direction doit maintenant finaliser le document.':'Document finalisé et classé.';}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
+   b.disabled=true;try{const result=await call(action,{kind:d.kind,version:d.version,policy:state.policy.id,answers:Object.fromEntries([...fields].filter(([,i])=>!i.matches(':disabled')).map(([k,i])=>[k,i.type==='checkbox'?(i.checked?'yes':'no'):i.value])),strokes:action==='sign'?strokes:[],supervisorStrokes:action!=='save'?supervisorStrokes:[]});saved(result);status.textContent=action==='save'?'Brouillon enregistré.':result.documents.find(doc=>doc.kind===d.kind)?.awaitingDirection?'Votre partie est signée. La direction doit maintenant finaliser le document.':'Document finalisé et classé.';}catch(e){status.textContent=e.message;}finally{b.disabled=false;}};
  }
  form.onsubmit=e=>e.preventDefault();editor.scrollIntoView();
 }
-call('state').then(show).catch(e=>status.textContent=e.message);
+function showLoadError(error){
+ status.textContent=error.message;
+ if(onsite&&error.status===401){
+  document.querySelector('h1').textContent=trainingReturn?'Formation SST de votre employé':'Dossier de votre employé';
+  list.replaceChildren();editor.replaceChildren();
+  status.textContent='Connectez-vous avec votre accès de gérant ou de direction pour ouvrir cette formation.';
+  const login=node('a','Se connecter et ouvrir la formation');
+  login.className='button';login.style.cssText='display:inline-block;padding:16px 20px;background:#195344;color:white;border-radius:8px;text-decoration:none;font-weight:bold';
+  login.href='/connexion?returnTo='+encodeURIComponent(location.pathname+location.search+location.hash);
+  list.append(login);
+ }
+}
+call('state').then(show).catch(showLoadError);

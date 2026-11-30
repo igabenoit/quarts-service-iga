@@ -127,6 +127,13 @@ test('parcours HTTP réel isolé : employés partagés, pièces, témoignage, gr
    assert.equal(current.current.find(r=>r.task==='Utilisation').result,'Points observés satisfaisants');assert.deepEqual(current.beforeState,final.beforeState);
    assert.equal((await entry('training_form',{...withPractice,procedureId:'',points:[{id:'1',result:'ok'}]})).status,400);
    assert.equal((await entry('training_form',{...withPractice,points:[{id:'1',result:'review'}]})).status,400,'Suivi obligatoire pour un écart');
+   const simple={...form,formStyle:'checklist',status:'completed',procedureId,points:[{id:'1',result:'ok'}]};
+   const savedSimple=await entry('training_form',simple);assert.equal(savedSimple.status,201,JSON.stringify(savedSimple.body));
+   assert.equal(savedSimple.body.entry.data.formStyle,'checklist');assert.equal(savedSimple.body.entry.data.supervisor,form.trainer);assert.equal(savedSimple.body.entry.data.observationDate,now);
+   assert.equal(savedSimple.body.entry.data.immediate,'');assert.deepEqual(savedSimple.body.entry.data.signatures,form.signatures);
+   assert.equal((await entry('training_form',{...simple,points:[{id:'1',result:'unobserved'}]})).status,400,'Un point non coché reste à former');
+   assert.equal((await entry('training_form',{...simple,status:'draft',points:[{id:'1',result:'unobserved'}]})).status,201,'Un brouillon partiel reste enregistrable');
+
   });
   const backup=await call('GET','export');assert.equal(backup.status,200,JSON.stringify(backup.body));assert.equal(backup.body.equipmentTrainingEntries.length,(await call('GET','equipment-training')).body.entries.length);assert.equal(backup.body.documents.find(d=>d.id===documentId).sha256,createHash('sha256').update(binary).digest('hex'));
   await f.stop();await f.start();assert.equal((await call('GET','equipment-training')).body.entries.length,backup.body.equipmentTrainingEntries.length);

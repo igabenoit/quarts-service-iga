@@ -1,3 +1,4 @@
+import {installTrainingPortal} from './training-portal.js';
 import {attachDatabasePool} from '@vercel/functions';
 import {assertNewEmployeeIdentity} from './employee-identity.js';
 import {normalizeEmail} from './employee-contacts.js';
@@ -543,7 +544,12 @@ app.post("/api/weeks/:weekStart/generate", requireManager, sameOrigin, async (re
 });
 
 startupPhase('schema_leave');
-const leaveAccess=await installLeave(app,pool,{requireManager,sameOrigin,employeeIdentity:req=>employeePortal.identity(req)});
+const leaveAccess=await installLeave(app,pool,{requireManager,sameOrigin,employeeIdentity:req=>employeePortal.identity(req),readDossierEmails:async keys=>{
+  if(!employeeVault?.pool)throw Error('Coffre indisponible');
+  return (await employeeVault.pool.query(`SELECT employee_key,employee_email AS email,'case' AS source,invited_at AS received_at FROM onboarding_cases WHERE employee_key=ANY($1::text[]) AND employee_email IS NOT NULL
+    UNION ALL SELECT employee_key,draft->>'email' AS email,'personal' AS source,NULL::timestamptz AS received_at FROM onboarding_docs
+    WHERE employee_key=ANY($1::text[]) AND kind='renseignements' AND (original_id IS NOT NULL OR draft->'_workflow'->>'employeeOriginalId' IS NOT NULL)`,[keys])).rows;
+}});
 startupPhase('schema_departments');
 const departmentService=await installDepartmentSchedules(app,pool,{requireManager,sameOrigin,requireStaff:leaveAccess.requireStaff});
 if (runsInWebProcess()){
@@ -560,6 +566,7 @@ const sstService=await installSST(app,pool,{identity:req=>managerAccess.identity
 installSSTIntake(app,pool,sstService);
 await installInspectionGrid(app,pool,sstService);
 await installEquipmentTraining(app,pool,sstService);
+export const trainingPortal=await installTrainingPortal(app,pool,{identity:req=>managerAccess.identity(req),service:sstService,readDossierEmails:async keys=>employeeVault?.pool?(await employeeVault.pool.query('SELECT employee_key,employee_email FROM onboarding_cases WHERE employee_key=ANY($1::text[])',[keys])).rows:[]});
 await installPreventionProgram(app,pool,sstService);
 let employeeVault;
 let onboardingReminders;
@@ -573,8 +580,8 @@ try {
   logEvent('employee_vault_unavailable',{},'error');
   employeeVault={pool:null,status:{ready:false,message:'Le coffre canadien est indisponible ou sa configuration est incomplète. Aucune nouvelle saisie n’est permise.'}};
 }
-try{onboardingReminders=await installEmployeeFiles(app,pool,{managerAccess,employeePortal,sstService,vaultPool:employeeVault.pool,trialPool:employeeVault.trialPool,storageStatus:employeeVault.status});}
-catch{await employeeVault.trialPool?.end();await employeeVault.pool?.end();logEvent('employee_vault_schema_unavailable',{},'error');employeeVault={pool:null,status:{ready:false,message:'Le coffre canadien n’a pas pu être initialisé. Les dossiers sont en consultation seulement; le portail SST reste disponible.'}};await installEmployeeFiles(app,pool,{managerAccess,employeePortal,sstService,storageStatus:employeeVault.status});}
+try{onboardingReminders=await installEmployeeFiles(app,pool,{managerAccess,employeePortal,sstService,syncTraining:trainingPortal.sync,vaultPool:employeeVault.pool,trialPool:employeeVault.trialPool,storageStatus:employeeVault.status});}
+catch{await employeeVault.trialPool?.end();await employeeVault.pool?.end();logEvent('employee_vault_schema_unavailable',{},'error');employeeVault={pool:null,status:{ready:false,message:'Le coffre canadien n’a pas pu être initialisé. Les dossiers sont en consultation seulement; le portail SST reste disponible.'}};await installEmployeeFiles(app,pool,{managerAccess,employeePortal,sstService,syncTraining:trainingPortal.sync,storageStatus:employeeVault.status});}
 app.get('/api/access-session',async(req,res)=>{
   res.set('Cache-Control','no-store');
   try{
@@ -876,6 +883,7 @@ if(runsInWebProcess()) setInterval(()=>clearDocumentUploads().catch(error=>logEv
 if (preparation) await installScheduledWorkSchema(pool);
 export function runPeriodicTasks(executionId) {
   return runScheduledWork(pool,executionId,{
+    equipmentTraining:trainingPortal.tick,
     departures:departmentService.finishDueDepartures,
     photoUploads:()=>clearExpiredPhotoUploads(pool),
     documentUploads:clearDocumentUploads,

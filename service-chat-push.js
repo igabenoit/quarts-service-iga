@@ -166,7 +166,16 @@ export async function createServiceChatPush(pool,{secret,send=webpush.sendNotifi
           if(!pending)continue;
           const keys=(await pool.query(`SELECT public_key,private_key_encrypted FROM ${destination.config} WHERE id=1`)).rows[0];
           if(!keys)throw Error('Missing notification keys');
-          await drainChatOrigin(destination,{subject,publicKey:keys.public_key,privateKey:decryptPushKey(keys.private_key_encrypted,secret)});
+          let privateKey;
+          try{privateKey=decryptPushKey(keys.private_key_encrypted,secret);}
+          catch(error){
+            if(destination.scope===tables.scope)throw error;
+            // Independent services may share the database but not their secrets.
+            // Leave their queue and credentials untouched for their own worker.
+            logEvent('push_origin_skipped',{component:destination.jobs,code:'FOREIGN_PUSH_KEY'},'warn');
+            continue;
+          }
+          await drainChatOrigin(destination,{subject,publicKey:keys.public_key,privateKey});
         }catch(error){failures.push(error);logEvent('push_origin_failed',{component:pushTables(origin).jobs,code:errorCode(error)},'error');}
       }
       if(failures.length)throw failures[0];

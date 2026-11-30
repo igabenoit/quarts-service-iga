@@ -7,7 +7,8 @@ export function passkeyDestination(returnTo,session,origin){
   if(!returnTo)return home;
   let next;
   try{next=new URL(returnTo,origin);}catch{return home;}
-  if(next.origin!==origin||!allowed.has(next.pathname))return home;
+  const onsite=manager&&next.pathname==='/accueil-employe.html'&&next.searchParams.has('sur-place');
+  if(next.origin!==origin||(!allowed.has(next.pathname)&&!onsite))return home;
   if(manager&&['/','/index.html','/horaires-departements'].includes(next.pathname))return home;
   return next.pathname+next.search+next.hash;
 }

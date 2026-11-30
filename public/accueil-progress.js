@@ -25,5 +25,6 @@ export function renderEmployeeProgress(parent,state,openForm){
   }
   parent.append(card);
  }
- if(signed===docs.length)parent.append(node('p',complete===docs.length?'Votre dossier est entièrement finalisé.':'Vous avez terminé vos démarches. La direction doit encore finaliser les documents indiqués ci-dessus.'));
+ if(signed===docs.length)parent.append(node('p',complete===docs.length?'Vos documents sont entièrement finalisés.':'Vous avez terminé votre partie des documents. La direction doit encore finaliser les documents indiqués ci-dessus.'));
+ if(state.goService?.required&&!state.goService.complete)parent.append(node('p','Votre accueil reste en cours : la formation obligatoire GO Service doit aussi être terminée et confirmée par votre gérant.'));
 }

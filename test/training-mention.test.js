@@ -33,7 +33,10 @@ test('Inventaire peut être régulier ou séparé, y compris dans le contrôle, 
   const summary=plannedSummary(data);
   assert.equal(summary.total,480);assert.equal(summary.totals.mention,240);assert.equal(controlReport(data).totals.mention,240);
   assert.match(controlCSV([controlReport(data)]),/"Mentions séparées";"Inventaire <annuel>"/);
-  assert.match(summaryCSV([{...summary,actual:{minutes:480,note:''}}]),/Mentions séparées prévues/);
+  const csv=summaryCSV([{...summary,actual:{minutes:480,note:''}}]);
+  const csvRows=csv.replace(/^\ufeff/,'').split('\r\n').map(line=>line.split(';').map(value=>value.slice(1,-1)));
+  assert.equal(csvRows[1][csvRows[0].indexOf('Affectations séparées (h)')],'4');
+  assert.equal(csvRows[1][csvRows[0].indexOf('Heures programmées (h)')],'4');
   const outgoing={...separate,workDepartment:'fruits'},incoming={...outgoing,sourceDepartment:'epicerie'};
   assert.equal(mentionMinutes({cells:[outgoing]}),0);assert.equal(mentionMinutes({cells:[incoming]}),240);
   assert.deepEqual([...separateMentionTotals([{cells:[outgoing,incoming]}])],[[timed.note,240]]);

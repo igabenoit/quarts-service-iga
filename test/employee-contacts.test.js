@@ -1,9 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buildContactDirectory,normalizeEmail,nameKey} from '../employee-contacts.js';
+import {buildContactDirectory,normalizeEmail,nameKey,dossierContactRecords,loadContactDirectory} from '../employee-contacts.js';
 
 const employee=(id,name,extra={})=>({id,name,active:true,role:'cashier',departed_at:null,...extra});
 const request=(id,name,email,extra={})=>({id,employee_name:name,email,department_id:1,department_name:'Service',department_code:'service',submitted_at:'2026-10-10T12:00:00Z',is_test:false,...extra});
+
+test('récupère l’embauche par identifiant, ignore les essais et ne devine pas les homonymes',()=>{
+  const staff=[employee(44,'Sara Bienvenue',{person_id:99}),employee(45,'Sara Bienvenue')];
+  const records=dossierContactRecords(staff,[{employee_key:'service:44',email:'SARA@example.com',source:'case'},
+    {employee_key:'store:99',email:'sara@example.com',source:'personal'},
+    {employee_key:'trial:unique',email:'test@example.com',source:'case'},
+    {employee_key:'service:999',email:'other@example.com',source:'case'}]);
+  const d=buildContactDirectory(staff,records);
+  assert.equal(d.employees.find(e=>e.id===44).email,'sara@example.com');
+  assert.equal(d.employees.find(e=>e.id===45).email,'');
+  assert.equal(d.employees.find(e=>e.id===44).addresses.length,1);
+  const conflict=buildContactDirectory(staff,[...records,request(1,'Sara Bienvenue','second@example.com',{employee_id:44})]);
+  assert.equal(conflict.employees.find(e=>e.id===44).status,'review');
+  const chosen=buildContactDirectory(staff,records,[{employee_id:44,email:'chosen@example.com'}]);
+  assert.equal(chosen.employees.find(e=>e.id===44).email,'chosen@example.com');
+});
+
+test('collecte la fiche et le coffre sans écrire et annonce un coffre indisponible',async()=>{
+  const pool={query:async sql=>({rows:sql.includes('SELECT e.id,e.name')?[employee(44,'Sara',{person_id:99,email:'sara@example.com'})]:[]})};
+  const d=await loadContactDirectory(pool,{readDossierEmails:async keys=>{
+    assert.deepEqual(keys,['service:44','store:99']);return [{employee_key:'service:44',email:'sara@example.com',source:'case'}];
+  }});
+  assert.deepEqual(d.emails,['sara@example.com']);assert.equal(d.sourceWarning,'');
+  const unavailable=await loadContactDirectory(pool,{readDossierEmails:async()=>{throw Error('offline');}});
+  assert.match(unavailable.sourceWarning,/incomplète/);assert.deepEqual(unavailable.emails,['sara@example.com']);
+});
 
 test('regroupe les demandes et archives, dédouble les adresses et conserve les employés sans adresse',()=>{
   const result=buildContactDirectory([employee(1,'Émilie St-Amant'),employee(2,'Benoît'),employee(3,'Zoé')],[

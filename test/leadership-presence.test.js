@@ -46,14 +46,15 @@ test('attendance API protects all-store data, returns only leaders and published
   try{
     const serviceId=Number((await f.pool.query("INSERT INTO schedule_employees(name,area,role) VALUES('Gérante Service','front','manager') RETURNING id")).rows[0].id);
     const meta=(await f.call('get','/api/departments/meta')).body,dept=k=>meta.departments.find(d=>d.key===k);
-    async function person(name,title,key){return (await f.call('post','/api/departments/people',{body:{name,jobTitle:title,group:'regular',active:true,departments:[dept(key).id],availability:{},email:'private@example.com',sourceNote:'Secret'}})).body.id;}
+    let personNumber=0;
+    async function person(name,title,key){const result=await f.call('post','/api/departments/people',{body:{name,jobTitle:title,group:'regular',active:true,departments:[dept(key).id],availability:{},email:'private'+(++personNumber)+'@example.com',sourceNote:'Secret'}});assert.equal(result.code,200,JSON.stringify(result.body));assert.ok(result.body.id);return result.body.id;}
     const leader=await person('Gérante Fruits','Gérante','fruits'),clerk=await person('Commis Fruits','Commis','fruits'),missing=await person('Gérant Viande','Gérant','viande'),office=await person('Employée Bureau','Adjointe administrative','administration');
     const cells=Array.from({length:7},(_,i)=>i===0?{kind:'shift',start:420,end:960,breakMinutes:60,note:'Note privée'}:blankCell());
     for(const [key,ids,pub] of [['fruits',[leader,clerk],true],['viande',[missing],false]]){const draft=JSON.stringify({rows:ids.map(personId=>({personId,name:'Test',cells})),notes:'Notes privées'});await f.pool.query('INSERT INTO schedule_department_weeks(department_id,week_start,draft,published) VALUES($1,$2,$3,$4)',[dept(key).id,week,draft,pub?draft:null]);}
     const officeDraft=JSON.stringify({rows:[{personId:office,name:'Employée Bureau',cells}],notes:''});
     await f.pool.query('INSERT INTO schedule_department_weeks(department_id,week_start,draft) VALUES($1,$2,$3)',[dept('administration').id,week,officeDraft]);
     const unpublished=(await call()).body.days[0].people.find(p=>p.id===office);
-    assert.equal(unpublished.shifts.length,0);assert.match(unpublished.status,/non publié/);
+    assert.ok(unpublished,'Administration employee is present before publication');assert.equal(unpublished.shifts.length,0);assert.match(unpublished.status,/non publié/);
     await f.pool.query('UPDATE schedule_department_weeks SET published=draft WHERE department_id=$1 AND week_start=$2',[dept('administration').id,week]);
     await f.pool.query('INSERT INTO schedule_weeks(week_start) VALUES($1)',[week]);const shift=(await f.pool.query("INSERT INTO schedule_shifts(week_start,area,role,day_index,start_minute,end_minute) VALUES($1,'front','supervisor',0,480,1020) RETURNING id",[week])).rows[0].id;await f.pool.query('INSERT INTO schedule_assignments(shift_id,employee_id) VALUES($1,$2)',[shift,serviceId]);
     const account=async key=>{const personId=(await f.pool.query("INSERT INTO schedule_store_people(name) VALUES($1) RETURNING id",['Manager '+key])).rows[0].id;const id=(await f.pool.query("INSERT INTO schedule_manager_accounts(name,login,password_hash,departments,person_id) VALUES($1,$1,'unused',$2,$3) RETURNING id",[key,JSON.stringify([dept(key).id]),personId])).rows[0].id;return {role:'manager',accountId:Number(id),accountVersion:1,personVersion:1};};
@@ -62,6 +63,6 @@ test('attendance API protects all-store data, returns only leaders and published
     const data=(await call()).body;assert.equal(data.days[0].people.length,4);assert.equal(data.days[0].people.find(p=>p.id===leader).shifts.length,1);assert.equal(data.days[0].people.find(p=>p.id===missing).shifts.length,0);assert.ok(data.days[0].people.some(p=>p.name==='Gérante Service'&&p.title==='Gérante'&&p.shifts.length));
     assert.equal(data.days[0].people.find(p=>p.id===office).shifts[0].start,420);
     const html=presencePages(data)[0];assert.match(html,/theme-administration/);assert.match(html,/Employée Bureau/);assert.match(html,/Gérante Service<\/strong><small>Gérante/);
-    assert.doesNotMatch(JSON.stringify(data),/Commis Fruits|private@example|Note privée|Notes privées|Secret/);assert.equal((await f.pool.query('SELECT * FROM schedule_department_views')).rows.length,0);assert.equal((await f.pool.query('SELECT * FROM schedule_schedule_views')).rows.length,0);assert.equal((await call(undefined,'2026-10-20')).status,400);
+    assert.doesNotMatch(JSON.stringify(data),/Commis Fruits|private[0-9]+@example|Note privée|Notes privées|Secret/);assert.equal((await f.pool.query('SELECT * FROM schedule_department_views')).rows.length,0);assert.equal((await f.pool.query('SELECT * FROM schedule_schedule_views')).rows.length,0);assert.equal((await call(undefined,'2026-10-20')).status,400);
   }finally{await new Promise(r=>server.close(r));await f.db.close();}
 });

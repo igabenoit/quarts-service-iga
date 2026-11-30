@@ -21,7 +21,7 @@ export async function approvedLeave(pool, weekStart, storeId=null) {
     WHERE status='approved' AND is_test=FALSE AND archived_at IS NULL AND first_date<=$2 AND last_date>=$1 AND department_id=(SELECT id FROM schedule_leave_departments WHERE code='service')`+(storeId?' AND employee_id IN(SELECT id FROM schedule_employees WHERE store_id=$3)':''), [weekStart,addDays(weekStart,6),...(storeId?[storeId]:[])]);
   return result.rows;
 }
-export async function installLeave(app, pool, {requireManager,sameOrigin,employeeIdentity}) {
+export async function installLeave(app, pool, {requireManager,sameOrigin,employeeIdentity,readDossierEmails}) {
   if (needsSchema(pool)) await pool.query(`CREATE TABLE IF NOT EXISTS schedule_leave_requests (
     id BIGSERIAL PRIMARY KEY, submission_key UUID NOT NULL UNIQUE,
     employee_id BIGINT REFERENCES schedule_employees(id), employee_name TEXT NOT NULL,
@@ -54,7 +54,7 @@ export async function installLeave(app, pool, {requireManager,sameOrigin,employe
   await installFormMail(app,pool,{requireManager,sameOrigin});
   const approvalMail=await installApprovalMail(pool);
   const employeeNotices=await installEmployeeNotices(pool);
-  await installContacts(app,pool,{requireManager,sameOrigin});
+  await installContacts(app,pool,{requireManager,sameOrigin,readDossierEmails});
   const availabilityMail=await installAvailability(app,pool,{requireManager,sameOrigin,requireStaff:requireStoreStaff});
   async function staff(request,response,next) {
     try {

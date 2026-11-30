@@ -1,7 +1,13 @@
+import {withDelivery} from './mail-delivery.js';
 import {campusEmailHtml} from './campus-email-html.js';
 import {normalizeEmail} from './employee-contacts.js';
 import {tuacSender} from './tuac-reminders.js';
 const fail=(message,status=400)=>{throw Object.assign(Error(message),{status});};
+export function campusInitialPassword(){
+ const password=process.env.CAMPUS_INITIAL_PASSWORD;
+ if(!password?.trim())fail('Le mot de passe initial Campus doit être configuré par la direction avant de préparer les accès.',503);
+ return password;
+}
 export const isGoService=i=>i.platform==='campus'&&/^(?:formation\s+)?go\s+service(?:\s*[-–—]\s*rayon\s+du\s+service)?$/i.test(i.title.trim());
 export function campusItems(items,dir,employee,departmentId){
  const serviceIds=dir.departments.filter(d=>d.code==='service'||d.name.toLocaleLowerCase('fr').trim()==='service').map(d=>Number(d.id));
@@ -28,13 +34,18 @@ export function campusLink(value){
  return url.href;
 }
 export function campusEmailPayload(p,login,items,email){
- return {html:campusEmailHtml({employeeName:p.employee_name,login,dueDate:p.due_date,items,steps:campusInstructions(items),goService:items.find(isGoService)}),from:tuacSender(),to:[email],subject:'Campus Alimentor — vos accès et formations',text:`Bonjour ${p.employee_name},\n\nVoici vos accès à Campus Alimentor de Sobeys.\n\nConnexion : https://sobeys.csod.com/\nIdentifiant : ${login}\nMot de passe : Campus2027\n\nFormations à suivre avant le ${p.due_date} :\n${items.map(i=>'• '+i.title+'\n'+campusLink(i.url)).join('\n\n')}\n\nCOMMENT ACCÉDER À VOTRE FORMATION\n\n${campusInstructions(items).map((step,index)=>(index+1)+'. '+step).join('\n\n')}\n\nIGA Famille Benoit 300-425`};
+ const password=campusInitialPassword();
+ return {html:campusEmailHtml({employeeName:p.employee_name,login,password,dueDate:p.due_date,items,steps:campusInstructions(items),goService:items.find(isGoService)}),from:tuacSender(),to:[email],subject:'Campus Alimentor — vos accès et formations',text:`Bonjour ${p.employee_name},\n\nVoici vos accès à Campus Alimentor de Sobeys.\n\nConnexion : https://sobeys.csod.com/\nIdentifiant : ${login}\nMot de passe : ${password}\n\nFormations à suivre avant le ${p.due_date} :\n${items.map(i=>'• '+i.title+'\n'+campusLink(i.url)).join('\n\n')}\n\nCOMMENT ACCÉDER À VOTRE FORMATION\n\n${campusInstructions(items).map((step,index)=>(index+1)+'. '+step).join('\n\n')}\n\nIGA Famille Benoit`};
 }
 export async function campusEmployeeEmail(db,sourcePool,employee){
  const dossier=(await db.query('SELECT employee_email FROM onboarding_cases WHERE employee_key=$1',[employee.key])).rows[0];
  if(dossier?.employee_email?.trim())return normalizeEmail(dossier.employee_email);
  const contact=employee.personId?(await sourcePool.query("SELECT COALESCE(NULLIF(c.email,''),p.email,'') AS email FROM schedule_store_people p LEFT JOIN schedule_employee_contacts c ON c.employee_id=p.service_employee_id WHERE p.id=$1",[employee.personId])).rows[0]:null;
  return normalizeEmail(contact?.email);
+}
+export async function campusMailHistory(db,planId,{includeTests=false}={}){
+ const rows=(await db.query("SELECT m.id,m.status,m.created_at,m.sent_at,m.provider_id,CASE WHEN e.action='campus.test.queued' THEN 'test' ELSE 'employee' END AS kind,m.payload->'to' AS recipients FROM training_mail m JOIN training_events e ON e.data->>'mailId'=m.id::text WHERE e.plan_id=$1 AND (e.action='campus.email.queued' OR ($2 AND e.action='campus.test.queued')) ORDER BY m.created_at DESC LIMIT 20",[planId,includeTests])).rows;
+ const result=[];for(const row of rows){result.push(result.length<2?await withDelivery(row):row);}return result;
 }
 export function installCampusTraining(app,{base,pool,sourcePool,auth,origin,wrap,transaction,directory,plan,audit}){
  const owner=a=>{if(!a.admin||a.view!=='direction')fail('La direction doit confirmer la réinitialisation et envoyer les accès.',403);};
@@ -46,7 +57,8 @@ export function installCampusTraining(app,{base,pool,sourcePool,auth,origin,wrap
  app.get(base+'/plans/:id/campus',auth,wrap(async(req,res)=>{
   const {p,login,email,items}=await preview(req);
   const confirmations=(await pool.query("SELECT actor,created_at,data FROM training_events WHERE plan_id=$1 AND action='campus.reset.confirmed' ORDER BY id DESC LIMIT 1",[p.id])).rows;
-  res.json({employeeName:p.employee_name,login,email,password:'Campus2027',version:p.version,items,instructions:campusInstructions(items),dueDate:p.due_date,lastConfirmation:confirmations[0]||null});
+  res.set('Cache-Control','no-store');
+  res.json({employeeName:p.employee_name,login,email,password:campusInitialPassword(),version:p.version,items,instructions:campusInstructions(items),dueDate:p.due_date,lastConfirmation:confirmations[0]||null});
  }));
  app.post(base+'/plans/:id/campus/test-email',auth,origin,wrap(async(req,res)=>{
   owner(req.ef);const b=req.body||{};
@@ -66,7 +78,7 @@ export function installCampusTraining(app,{base,pool,sourcePool,auth,origin,wrap
  }));
  app.post(base+'/plans/:id/campus/email',auth,origin,wrap(async(req,res)=>{
   owner(req.ef);const b=req.body||{};
-  if(b.resetConfirmed!==true)fail('Confirmez avoir réinitialisé le mot de passe dans Campus à Campus2027 avant l’envoi.');
+  if(b.resetConfirmed!==true)fail('Confirmez avoir réinitialisé le mot de passe dans Campus à la valeur indiquée avant l’envoi.');
   if(!/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(b.requestId||''))fail('Référence d’envoi invalide.');
   if(!process.env.RESEND_API_KEY)fail('Le service courriel est indisponible.',503);
   const result=await transaction(async db=>{

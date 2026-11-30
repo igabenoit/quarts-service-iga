@@ -1,0 +1,27 @@
+.leave-management .leave-heading{display:flex;align-items:center;gap:20px;margin:14px 0 24px}
+.leave-management .leave-heading .brand-logo{width:110px;margin:0}
+.leave-management .leave-heading .eyebrow{margin:0}
+.leave-management h1{font-size:clamp(1.6rem,4vw,2.1rem);margin:6px 0}
+.leave-management .leave-heading>button{margin-left:auto}
+.leave-management .leave-toolbar{margin-bottom:20px}
+.leave-management .filters{padding:18px;background:white;border:1px solid #d8deda;border-radius:12px;align-items:start}
+.leave-management .filters>label{margin:0;flex:1 1 220px}
+.leave-management .more-filters{flex-basis:100%;margin:0;border-top:1px solid #e2e7e3;padding-top:14px}
+.leave-management summary{font-weight:650;padding:10px 0}
+.leave-management #message:not(:empty){background:transparent;padding:8px 0;font-size:.9rem}
+.leave-management .request{padding:0;margin:12px 0;overflow:hidden}
+.leave-management .request-details{margin:0}
+.leave-management .request-details>summary{display:flex;align-items:center;gap:20px;justify-content:space-between;padding:20px;list-style:none}
+.leave-management .request-details>summary::-webkit-details-marker{display:none}
+.leave-management .request-overview{display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
+.leave-management .request-overview>strong{font-size:1.1rem}
+.leave-management .request-department{color:#5b655e;font-size:.9rem}
+.leave-management .request-dates{flex-basis:100%;font-weight:450;line-height:1.5;font-size:.95rem}
+.leave-management .request-open{white-space:nowrap;font-size:.9rem;color:#185543}
+.leave-management .request-open::after{content:' ▾'}
+.leave-management .request-details[open]>.request-overview{border-bottom:1px solid #d8deda}
+.leave-management .request-content{padding:0 20px 20px;border-top:1px solid #e2e7e3}
+.leave-management .leave-secondary,.leave-management .form-mail{background:white;border:1px solid #d8deda;border-radius:12px;padding:10px 20px;margin:16px 0}
+.leave-management .stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
+@media(max-width:600px){.leave-management .leave-heading{gap:12px;flex-wrap:wrap}.leave-management .leave-heading .brand-logo{width:75px}.leave-management .leave-heading>button{margin-left:0}.leave-management .request-details>summary{align-items:start;flex-direction:column;gap:10px}.leave-management .leave-toolbar>*{flex:1 1 auto}.leave-management .filters{padding:14px}}
+@media print{.leave-management .leave-secondary,.leave-management .form-mail{display:none}}

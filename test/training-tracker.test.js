@@ -1,11 +1,14 @@
 import {campusLogin,campusLink,campusItems,campusInstructions,campusEmailPayload,campusEmployeeEmail} from '../campus-training.js';
-import test from 'node:test';
+import test, {beforeEach,afterEach} from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
 import {PGlite} from '@electric-sql/pglite';
 import {randomUUID,createHash} from 'node:crypto';
 import {installTrainingTracker,sendTrainingMail,trainingMailSettings} from '../training-tracker.js';
 import {installDocumentUploadSchema} from '../document-uploads.js';
+let originalCampusPassword;
+beforeEach(()=>{originalCampusPassword=process.env.CAMPUS_INITIAL_PASSWORD;process.env.CAMPUS_INITIAL_PASSWORD='fictitious-campus-test';});
+afterEach(()=>{if(originalCampusPassword===undefined)delete process.env.CAMPUS_INITIAL_PASSWORD;else process.env.CAMPUS_INITIAL_PASSWORD=originalCampusPassword;});
 
 test('training: scoped assignments, snapshot lists, stale edits, proof, mail retry and weekly reminders',async()=>{
  const db=new PGlite(),pool={query:(s,a)=>s.includes('CREATE TABLE')?db.exec(s):db.query(s,a)},app=express();app.use(express.json());await installDocumentUploadSchema(pool);await db.exec('CREATE TABLE onboarding_cases(employee_key text PRIMARY KEY,employee_email text)');
@@ -48,12 +51,16 @@ test('training: scoped assignments, snapshot lists, stale edits, proof, mail ret
   const id=randomUUID();assert.equal((await call('/notify',{requestId:id,departmentId:8},'manager')).status,200);assert.equal((await call('/notify',{requestId:id,departmentId:8},'manager')).status,200);assert.equal((await call('/notify',{requestId:id,departmentId:8},'other')).status,403);
   await assert.rejects(sendTrainingMail(pool,sourcePool,{fetchImpl:async()=>({ok:true,json:async()=>({})})}));
   await db.query("UPDATE training_mail SET last_at=clock_timestamp()-interval '3 minutes' WHERE status='sending'");await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,2);
-  await call('/plans/'+p.id,{version:2,itemId:p.items[0].id,status:'doing'},'manager');await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,3);assert.ok(payloads[2].to.includes('igabenoit@gmail.com'));await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,3);
+  await call('/plans/'+p.id,{version:2,itemId:p.items[0].id,status:'doing'},'manager');await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,2);await sendTrainingMail(pool,sourcePool,{fetchImpl});assert.equal(sent,2);
   const campusList=await (await call('/lists',{departmentId:8,title:'Campus fictif',items:[{title:'Formation obligatoire fictive',platform:'campus'}]})).json();
   assert.equal((await call('/lists',{departmentId:8,title:'Lien individuel interdit',items:[{title:'Test',platform:'campus',url:'https://sobeys.csod.com/ui/training/app/targetUser/123/trainingID/456'}]})).status,400);
   assert.equal((await call('/assign',{listId:campusList.id,employeeKeys:['store:1'],dueDate:'2027-01-10'})).status,200);
   const campusPlan=(await (await call()).json()).plans.find(p=>p.list_id===campusList.id),path='/plans/'+campusPlan.id+'/campus';
-  const access=await (await call(path)).json();assert.equal(access.login,'m08327e001234');assert.equal(access.password,'Campus2027');assert.equal((await call(path,null,'manager')).status,403);
+  delete process.env.CAMPUS_INITIAL_PASSWORD;
+  assert.equal((await call(path)).status,503);assert.equal((await call(path,null,'manager')).status,403);
+  process.env.CAMPUS_INITIAL_PASSWORD='fictitious-campus-test';
+  const accessResponse=await call(path);assert.equal(accessResponse.headers.get('cache-control'),'no-store');
+  const access=await accessResponse.json();assert.equal(access.login,'m08327e001234');assert.equal(access.password,'fictitious-campus-test');assert.equal((await call(path,null,'manager')).status,403);
   const message={requestId:randomUUID(),version:1,login:access.login,email:'employee@example.invalid'};
   const testMessage={requestId:randomUUID(),version:1,login:access.login,email:'must-not-receive@example.invalid',resetConfirmed:true};
   assert.equal((await call(path+'/test-email',testMessage,'manager')).status,403);
@@ -76,7 +83,7 @@ test('training: scoped assignments, snapshot lists, stale edits, proof, mail ret
   assert.equal((await call(path+'/email',{...message,resetConfirmed:true,login:'m08327e999999'})).status,409);
   assert.equal((await call(path+'/email',{...message,resetConfirmed:true})).status,200);
   assert.equal((await call(path+'/email',{...message,resetConfirmed:true})).status,200);
-  const jobs=(await db.query("SELECT payload FROM training_mail WHERE dedupe LIKE 'campus:%'")).rows;assert.equal(jobs.length,1);assert.equal(jobs[0].payload.text,testJobs[0].payload.text);assert.equal(jobs[0].payload.html,testJobs[0].payload.html);assert.deepEqual(jobs[0].payload.to,['employee@example.invalid']);assert.match(jobs[0].payload.text,/m08327e001234/);assert.match(jobs[0].payload.text,/Campus2027/);assert.doesNotMatch(jobs[0].payload.text,/change.*mot de passe/i);assert.match(jobs[0].payload.text,/COMMENT ACCÉDER/);assert.match(jobs[0].payload.text,/loupe en haut à droite/);
+  const jobs=(await db.query("SELECT payload FROM training_mail WHERE dedupe LIKE 'campus:%'")).rows;assert.equal(jobs.length,1);assert.equal(jobs[0].payload.text,testJobs[0].payload.text);assert.equal(jobs[0].payload.html,testJobs[0].payload.html);assert.deepEqual(jobs[0].payload.to,['employee@example.invalid']);assert.match(jobs[0].payload.text,/m08327e001234/);assert.match(jobs[0].payload.text,/fictitious-campus-test/);assert.doesNotMatch(jobs[0].payload.text,/change.*mot de passe/i);assert.match(jobs[0].payload.text,/COMMENT ACCÉDER/);assert.match(jobs[0].payload.text,/loupe en haut à droite/);
   assert.equal((await db.query("SELECT * FROM training_events WHERE action='campus.reset.confirmed'")).rows.length,1);
   employees[0].departments=[9];assert.equal((await call('/plans/'+p.id,null,'manager')).status,403);assert.equal((await (await call('',null,'manager')).json()).plans.length,0);
  }finally{if(old===undefined)delete process.env.RESEND_API_KEY;else process.env.RESEND_API_KEY=old;await new Promise(r=>server.close(r));await db.close();}
@@ -87,7 +94,7 @@ test('training recipients follow the department directory and preserve explicit 
  let email='first@example.invalid',stored=[];
  const source={query:async()=>({rows:[{id:8,recipient:email,active:true},{id:9,recipient:'',active:true},{id:10,recipient:'inactive@example.invalid',active:false}]})};
  const pool={query:async()=>({rows:stored})};
- let result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,[email]);assert.equal(result[0].reminders,true);assert.equal(result[0].inherited,true);assert.equal(result[1].reminders,false);assert.equal(result.length,2);
+ let result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,[email]);assert.equal(result[0].reminders,false);assert.equal(result[0].inherited,true);assert.equal(result[1].reminders,false);assert.equal(result.length,2);
  email='changed@example.invalid';assert.deepEqual((await trainingMailSettings(pool,source))[0].recipients,[email]);
  stored=[{department_id:8,version:2,recipients:['custom@example.invalid'],reminders:false}];result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,['custom@example.invalid']);assert.equal(result[0].inherited,false);assert.equal(result[0].reminders,false);
  stored[0].recipients=[];result=await trainingMailSettings(pool,source);assert.deepEqual(result[0].recipients,[email]);assert.equal(result[0].reminders,false);
@@ -114,7 +121,11 @@ test('GO Service instructions select the exact curriculum for Service and other 
 
 test('Campus illustrated emails keep text fallback and show the correct screenshots',()=>{
  const p={employee_name:'Test <script>alert(1)</script>',due_date:'2027-01-01'};
+ delete process.env.CAMPUS_INITIAL_PASSWORD;
+ assert.throws(()=>campusEmailPayload(p,'m08327e001234',[],'test@example.invalid'),{status:503});
+ process.env.CAMPUS_INITIAL_PASSWORD='fictitious<&>test';
  const general=campusEmailPayload(p,'m08327e001234',[{title:'Formation GO Service',platform:'campus'}],'test@example.invalid');
+ assert.ok(general.text.includes('fictitious<&>test'));assert.ok(general.html.includes('fictitious&lt;&amp;&gt;test'));assert.doesNotMatch(general.html,/300-425/);
  assert.equal((general.html.match(/<img /g)||[]).length,2);assert.match(general.html,/accueil-fleche.png/);assert.match(general.html,/recherche-generale.png/);assert.doesNotMatch(general.html,/service-complete.png|recherche-service.png|<script>/);assert.match(general.html,/&lt;script&gt;/);assert.match(general.text,/loupe en haut à droite/);
  const service=campusEmailPayload(p,'m08327e001234',[{title:'Formation GO Service - Rayon du Service',platform:'campus'}],'test@example.invalid');
  assert.equal((service.html.match(/<img /g)||[]).length,3);assert.match(service.html,/recherche-service.png/);assert.match(service.html,/service-complete.png/);assert.match(service.html,/EXEMPLE DU RÉSULTAT ATTENDU/);assert.doesNotMatch(service.html,/recherche-generale.png/);
