@@ -1,6 +1,6 @@
 export const sstGroups=[
  {label:'Accueil',icon:'AC',items:[['dashboard','Accueil']]},
- {label:'Formations',icon:'FO',items:[['equipment_training','Formations aux appareils'],['training','Accueil SST et autres formations'],['employees','Dossiers des employés']]},
+ {label:'Formations SST',icon:'FO',items:[['equipment_training','Accueil SST et machines']]},
  {label:'Incidents et soins',icon:'IS',items:[['incident','Incidents et enquêtes'],['first_aid','Premiers soins']]},
  {label:'Inspections et suivis',icon:'SU',items:[['inspection_grid','Faire une inspection'],['action','Correctifs à suivre'],['supervision','Supervision'],['inspection','Visites et rapports']]},
  {label:'Documents et équipements',icon:'DO',items:[['documents','Trouver un document'],['equipment','Fiches des appareils'],['document','Références'],['prevention','Programme de prévention'],['task_analysis','Analyse des tâches'],['sobeys','Ressources Sobeys']]},

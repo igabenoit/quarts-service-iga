@@ -30,7 +30,7 @@ export function sstOverview({employees,departments,hires,docs,assignments,entrie
    const form=assignmentForm(entries,a),done=form?.data.status==='completed';
    rows.push({id:a.id,employeeKey:e.key,name:e.name,departmentId:Number(a.department_id),title:eq.title+' — '+a.task,type:'machine',done,
     status:done?'Terminée':form?.data.signatures?.trainer?.length?'En attente de la signature de l’employé':'À compléter avec le formateur',due:a.due,
-    href:'/sst?formation='+encodeURIComponent(a.id)+'#equipment_training'});
+    href:'/formations?volet=sst&formation='+encodeURIComponent(a.id)+'&departement='+a.department_id+'&employe='+encodeURIComponent(e.key)});
   }
  }
  return rows.sort((a,b)=>Number(a.done)-Number(b.done)||a.name.localeCompare(b.name,'fr')||a.title.localeCompare(b.title,'fr'));
