@@ -4,7 +4,15 @@ import express from 'express';
 import {PGlite} from '@electric-sql/pglite';
 import {randomUUID} from 'node:crypto';
 import {trainingSchemaSQL} from '../training-tracker.js';
-import {sstOverview,installSstFollowup,prepareSstFollowups} from '../sst-followup.js';
+import {sstOverview,installSstFollowup,prepareSstFollowups,sstFollowupPayload} from '../sst-followup.js';
+
+test('every active new hire has mandatory welcome SST without a machine rule, invitation or dossier',()=>{
+ const employees=[1,2,3].map(n=>({key:'store:'+n,name:'Employé '+n,active:true,departments:[n]}));
+ const rows=sstOverview({employees,departments:[1,2,3].map(id=>({id,active:true})),hires:employees.map(e=>({key:e.key})),docs:[],assignments:[],entries:[],equipment:[]});
+ assert.equal(rows.length,3);assert.ok(rows.every(r=>r.type==='accueil'&&!r.done));
+ const payload=sstFollowupPayload({id:1,name:'Service'},[{...rows[0],name:'Nom <script>alert(1)</script>'}],['manager@example.invalid']);
+ assert.match(payload.html,/ACCUEIL SST/);assert.ok(!payload.html.includes('<script>'));assert.match(payload.html,/Compléter la formation/);
+});
 
 test('SST overview retains unsigned manager part, excludes inactive/test/out-of-department assignments',()=>{
  const data={employees:[{key:'service:1',name:'A',active:true,departments:[1]},{key:'service:2',name:'Test employé',active:true,departments:[1]},{key:'service:3',name:'Inactive',active:false,departments:[1]}],departments:[{id:1}],hires:[{key:'service:1'},{key:'service:2'},{key:'service:3'}],docs:[{employee_key:'service:1',kind:'sst_general',employee_signed:'signed'}],assignments:[{id:'a',employee_key:'service:1',equipment_id:'eq',department_id:1,task:'Usage',active:true},{id:'other',employee_key:'service:1',equipment_id:'eq',department_id:2,task:'Usage',active:true}],equipment:[{id:'eq',title:'Machine'}],entries:[]};
@@ -40,5 +48,17 @@ test('SST manual first send, scoped preview, retry idempotency, delayed reminder
   assert.equal((await db.query('SELECT action FROM training_events ORDER BY id DESC LIMIT 1')).rows[0].action,'sst.followup.stopped');
   await db.query('UPDATE onboarding_docs SET original_id=NULL');await prepareSstFollowups(pool,sourcePool,{directory,now:new Date('2026-11-22')});assert.equal((await db.query('SELECT * FROM training_mail')).rows.length,2,'no automatic restart for new work');
   assert.equal((await call('/send',{...b,requestId:randomUUID()})).status,200);assert.equal((await call('/stop',{departmentId:1})).status,200);assert.equal((await db.query("SELECT * FROM training_mail WHERE status='pending'")).rows.length,0);
+  dir.employees.push({key:'service:2',name:'Autre collègue',active:true,departments:[1]});
+  await db.exec("INSERT INTO onboarding_cases VALUES('service:2','2026-12-01');INSERT INTO onboarding_docs VALUES('service:2','sst_general',NULL,'{}');");
+  const one={...b,requestId:randomUUID(),employeeKey:'service:1'},two={...b,requestId:randomUUID(),employeeKey:'service:2'};
+  const individual=await (await call('/preview',{departmentId:1,employeeKey:'service:1'})).json();assert.match(individual.payload.html,/Sara/);assert.ok(!individual.payload.html.includes('Autre collègue'));
+  assert.equal((await call('/preview',{departmentId:1,employeeKey:'store:999'})).status,400);
+  assert.equal((await call('/send',one)).status,200);assert.equal((await call('/send',two)).status,200);
+  assert.equal((await db.query("SELECT * FROM training_mail WHERE status='pending'")).rows.length,2,'independent follow-ups for two employees');
+  const copy=await (await call('/mail/'+one.requestId)).json();assert.equal(copy.payload.html,individual.payload.html);assert.equal((await call('/mail/'+one.requestId,null,'other')).status,404);
+  assert.equal((await call('/stop',{departmentId:1,employeeKey:'service:1'})).status,200);
+  assert.equal((await db.query('SELECT status FROM training_mail WHERE id=$1',[two.requestId])).rows[0].status,'pending','stopping one employee does not stop the other');
+  await db.query("UPDATE onboarding_docs SET original_id=$1 WHERE employee_key='service:2'",[randomUUID()]);await prepareSstFollowups(pool,sourcePool,{directory});
+  assert.equal((await db.query('SELECT status FROM training_mail WHERE id=$1',[two.requestId])).rows[0].status,'cancelled');
  }finally{if(previous===undefined)delete process.env.RESEND_API_KEY;else process.env.RESEND_API_KEY=previous;await new Promise(r=>server.close(r));await db.close();}
 });
