@@ -26,7 +26,7 @@ async function call(action,body={}){
  if(onsite)body.kind=localParams.get('kind');
  const r=await fetch(url,{method:'POST',cache:'no-store',credentials:onsite?'same-origin':'omit',headers:{'Content-Type':'application/json','X-Employee-Files':'1',...(onsite?{}:{Authorization:'Bearer '+token})},body:JSON.stringify(body)});
  if(action==='lecture'&&r.ok)return r.blob();
- const result=await r.json();if(!r.ok)throw Error(result.error);return result;
+ const result=await r.json();if(!r.ok){const error=Error(result.error);error.status=r.status;throw error;}return result;
 }
 function show(state){
  list.replaceChildren();editor.replaceChildren();
@@ -133,4 +133,16 @@ function openForm(state,d){
  }
  form.onsubmit=e=>e.preventDefault();editor.scrollIntoView();
 }
-call('state').then(show).catch(e=>status.textContent=e.message);
+function showLoadError(error){
+ status.textContent=error.message;
+ if(onsite&&error.status===401){
+  document.querySelector('h1').textContent=trainingReturn?'Formation SST de votre employé':'Dossier de votre employé';
+  list.replaceChildren();editor.replaceChildren();
+  status.textContent='Connectez-vous avec votre accès de gérant ou de direction pour ouvrir cette formation.';
+  const login=node('a','Se connecter et ouvrir la formation');
+  login.className='button';login.style.cssText='display:inline-block;padding:16px 20px;background:#195344;color:white;border-radius:8px;text-decoration:none;font-weight:bold';
+  login.href='/connexion?returnTo='+encodeURIComponent(location.pathname+location.search+location.hash);
+  list.append(login);
+ }
+}
+call('state').then(show).catch(showLoadError);

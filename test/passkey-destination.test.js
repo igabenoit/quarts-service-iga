@@ -21,3 +21,12 @@ test('passkeys open the current role and preserve legitimate deep links',()=>{
     assert.equal(passkeyDestination(value,manager,origin),'/departements');
   }
 });
+
+test('manager email login returns to the exact onsite SST form without opening external or employee-token URLs',()=>{
+ const origin='https://quart.example',manager={user:{kind:'account'}},employee={user:{kind:'employee'}};
+ const next='/accueil-employe.html?sur-place&retour=formations&vue=gerant#key=service%3A44&kind=sst_general';
+ assert.equal(passkeyDestination(next,manager,origin),next);
+ assert.equal(passkeyDestination(next,employee,origin),'/horaires-departements?vue=employe');
+ assert.equal(passkeyDestination('https://outside.example'+next,manager,origin),'/departements');
+ assert.equal(passkeyDestination('/accueil-employe.html#private-token',manager,origin),'/departements');
+});
